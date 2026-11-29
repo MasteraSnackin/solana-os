@@ -399,12 +399,18 @@ static void play_task(void *arg)
                 break;
             }
             char path[PATH_MAX_LEN];
-            snprintf(path, sizeof(path), "%s/%s", s_play_path, names[i]);
-            FILE *f = fopen(path, "rb");
             size_t n = 0;
-            if (f) {
-                n = fread(s_jpg, 1, FRAME_MAX, f);
-                fclose(f);
+            size_t dl = strlen(s_play_path);
+            size_t nl = strlen(names[i]);
+            if (dl + 1 + nl < sizeof(path)) {
+                memcpy(path, s_play_path, dl);
+                path[dl] = '/';
+                memcpy(path + dl + 1, names[i], nl + 1);
+                FILE *f = fopen(path, "rb");
+                if (f) {
+                    n = fread(s_jpg, 1, FRAME_MAX, f);
+                    fclose(f);
+                }
             }
             if (n >= 4 && decode_blit(s_jpg, n)) {
                 shown++;
