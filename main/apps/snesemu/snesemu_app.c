@@ -609,8 +609,14 @@ static void start(const char *path)
         lv_obj_delete(s_msg);
         s_msg = NULL;
     }
-    message("Loading…");
+    ui_loading_t *load = ui_loading_create(s_root, "Opening ROM…");
+    ui_loading_set(load, 20, "Opening ROM…");
     lv_refr_now(NULL);
+    ui_loading_set(load, 55, "Loading…");
+    lv_refr_now(NULL);
+    ui_loading_set(load, 78, "Booting…");
+    lv_refr_now(NULL);
+    ui_loading_release(load);
     play_video(true);
 
     s_quit = false;

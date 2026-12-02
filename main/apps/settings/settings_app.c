@@ -15,7 +15,7 @@
 #include "core/os_settings.h"
 #include "core/ui.h"
 
-enum { ROW_THEME, ROW_BRIGHTNESS, ROW_INVERT, ROW_UPDATE, ROW_CALIB, ROW_RESET, ROW_COUNT };
+enum { ROW_THEME, ROW_BRIGHTNESS, ROW_INVERT, ROW_FONT, ROW_UPDATE, ROW_CALIB, ROW_RESET, ROW_COUNT };
 
 static ui_list_t *s_list;
 
@@ -52,6 +52,16 @@ static void row(int i, ui_row_t *r, void *ctx)
         strlcpy(r->sub, on ? "Turn it off only if red looks cyan" : "For prototype badges; on if red looks cyan",
                 sizeof(r->sub));
         strlcpy(r->right, on ? "On" : "Off", sizeof(r->right));
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_FONT: {
+        bool large = ui_font_large();
+        strlcpy(r->title, "Text size", sizeof(r->title));
+        strlcpy(r->sub, large ? "Large: wear / nameplate readability at arm's length"
+                              : "Normal; Large helps Wear Mode and Nameplate",
+                sizeof(r->sub));
+        strlcpy(r->right, large ? "Large" : "Normal", sizeof(r->right));
         r->right_color = COL_TEXT;
         break;
     }
@@ -143,7 +153,8 @@ static bool on_key(os_key_t k, bool repeat)
         set_brightness(k);
         return true;
     }
-    bool change = k == OS_KEY_SELECT || ((k == OS_KEY_LEFT || k == OS_KEY_RIGHT) && (i == ROW_THEME || i == ROW_INVERT));
+    bool change = k == OS_KEY_SELECT || ((k == OS_KEY_LEFT || k == OS_KEY_RIGHT) &&
+                                         (i == ROW_THEME || i == ROW_INVERT || i == ROW_FONT));
     if (!change || repeat) {
         return k != OS_KEY_BACK;
     }
@@ -156,6 +167,10 @@ static bool on_key(os_key_t k, bool repeat)
         os_setting_set(OS_SET_LCD_INVERT, !os_setting(OS_SET_LCD_INVERT));
         os_invert_apply();
         ui_list_refresh(s_list);
+        break;
+    case ROW_FONT:
+        os_setting_set(OS_SET_FONT_SCALE, ui_font_large() ? OS_FONT_NORMAL : OS_FONT_LARGE);
+        os_theme_apply();       // rebuild wear/contact chrome that uses ui_font_*
         break;
     case ROW_UPDATE:
         os_launch(&app_update);
