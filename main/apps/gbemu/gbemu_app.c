@@ -752,6 +752,9 @@ static void start(const char *path)
     s_emu = e;
     s_quit = false;
     s_back_to_list = false;
+    // Park radios before the emu task (same as GBA/SNES/Video) so Wi-Fi/BLE
+    // heap is free while the ROM runs; emu_task's nested pause is a no-op.
+    os_background_pause();
     s_done = xSemaphoreCreateBinary();
     if (!s_done || xTaskCreate(emu_task, "gbemu", 6144, NULL, TASK_PRIO, &s_task) != pdPASS) {
         os_toast("Can't start the emulator task");
@@ -762,6 +765,7 @@ static void start(const char *path)
         free_emu(e);
         s_emu = NULL;
         s_task = NULL;
+        os_background_unpause();
         play_video(false);
         lv_obj_clean(s_root);
         show_picker();

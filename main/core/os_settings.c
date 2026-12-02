@@ -17,6 +17,10 @@ static const struct {
     [OS_SET_BRIGHTNESS] = {"bright", OS_BRIGHTNESS_MAX},
     // The key 0.4.1-0.4.2 used, with the same meaning: what a badge saved then holds.
     [OS_SET_LCD_INVERT] = {"lcd_invert", 1},
+    // Emulator presets: see apps/emu_perf.h (0 Quality, 1 Balanced, 2 Speed).
+    [OS_SET_EMU_NES] = {"emu_nes", 0},     // Quality — NES usually keeps up at skip 0
+    [OS_SET_EMU_SNES] = {"emu_snes", 1},   // Balanced — skip 3
+    [OS_SET_EMU_GBA] = {"emu_gba", 1},     // Balanced — tiled skip 2 (Dave)
 };
 
 static int32_t s_val[OS_SET_COUNT];
