@@ -5,7 +5,7 @@
 
 #include "core/os.h"
 
-extern const os_app_t app_wifi, app_scanner, app_paint, app_badge, app_ledbadge, app_tgclient, app_guide, app_xdex;
+extern const os_app_t app_wifi, app_scanner, app_paint, app_badge, app_ledbadge, app_social_battery, app_tgclient, app_guide, app_xdex;
 extern const os_app_t app_trade, app_quests, app_beacon, app_store, app_apps, app_timer, app_calc, app_snake;
 extern const os_app_t app_tetris, app_dino, app_breakout, app_pong, app_level, app_weather, app_nameplate, app_gbemu;
 extern const os_app_t app_gbaemu, app_snesemu, app_nesemu, app_vidplayer, app_contact, app_hermes, app_filebrowser, app_browser, app_gutenberg;
@@ -19,6 +19,7 @@ const os_app_t *const os_apps[] = {
     &app_paint,
     &app_badge,
     &app_ledbadge,
+    &app_social_battery,
     &app_tgclient,
     &app_guide,
     &app_xdex,
