@@ -1,5 +1,5 @@
 /*
- * Host unit tests for Dino pure logic (hitbox clearance + high-score board).
+ * Host unit tests for Dino pure logic (hitboxes, jump arc, board, night, speed).
  * Not part of the firmware build — run with:
  *   gcc -O2 -Wall -Wextra -o /tmp/dino_host_test main/apps/dino/dino_host_test.c && /tmp/dino_host_test
  */
@@ -14,12 +14,22 @@
 #define HI_N            5
 #define NIGHT_EVERY     700
 
-/* Soarer bands (mirrors dino_app.c spawn_obstacle) */
-#define SOAR_HIGH_Y     (GROUND_Y - 30)
-#define SOAR_MID_Y      (GROUND_Y - 20)
-#define SOAR_LOW_Y      (GROUND_Y - 14)
-#define SOAR_H          12
-#define SOAR_W          26
+#define RUN_H           28
+#define DUCK_H          14
+#define DUCK_W          30
+#define RUN_W           24
+
+#define PTERO_H         18
+#define PTERO_W         34
+#define SOAR_HIGH_Y     (GROUND_Y - 40)
+#define SOAR_MID_Y      (GROUND_Y - 26)
+#define SOAR_LOW_Y      (GROUND_Y - 18)
+
+#define JUMP_V0         (-10.0f)
+#define GRAVITY         0.65f
+#define SPEED_START     6.0f
+#define SPEED_MAX       13.0f
+#define SPEED_ACCEL     0.001f
 
 static int fails;
 
@@ -44,21 +54,21 @@ static void runner_hitbox(bool duck, int feet_y, int *x, int *y, int *w, int *h)
 {
     *x = RUNNER_X;
     if (duck) {
-        *y = feet_y - 12;
-        *w = 26;
-        *h = 12;
-        *x += 2;
-        *y += 3;
-        *w -= 4;
-        *h -= 4;
-    } else {
-        *y = feet_y - 26;
-        *w = 22;
-        *h = 26;
-        *x += 2;
+        *y = feet_y - DUCK_H;
+        *w = DUCK_W;
+        *h = DUCK_H;
+        *x += 3;
         *y += 2;
-        *w -= 4;
+        *w -= 6;
         *h -= 3;
+    } else {
+        *y = feet_y - RUN_H;
+        *w = RUN_W;
+        *h = RUN_H;
+        *x += 3;
+        *y += 3;
+        *w -= 6;
+        *h -= 4;
     }
 }
 
@@ -98,6 +108,40 @@ static bool night_at(int score)
     return ((score / NIGHT_EVERY) % 2) == 1;
 }
 
+/* Simulate a grounded jump until land; return peak height above ground. */
+static float jump_peak_height(void)
+{
+    float y = (float)GROUND_Y;
+    float vy = JUMP_V0 - (SPEED_START / 10.0f);
+    float peak = 0.0f;
+    for (int i = 0; i < 200; i++) {
+        y += vy;
+        vy += GRAVITY;
+        float h = (float)GROUND_Y - y;
+        if (h > peak) {
+            peak = h;
+        }
+        if (y >= (float)GROUND_Y) {
+            break;
+        }
+    }
+    return peak;
+}
+
+static float speed_after_steps(int steps)
+{
+    float sp = SPEED_START;
+    for (int i = 0; i < steps; i++) {
+        if (sp < SPEED_MAX) {
+            sp += SPEED_ACCEL;
+            if (sp > SPEED_MAX) {
+                sp = SPEED_MAX;
+            }
+        }
+    }
+    return sp;
+}
+
 int main(void)
 {
     int dx, dy, dw, dh;
@@ -110,19 +154,29 @@ int main(void)
     expect(dy > sy, "duck AABB top is lower than standing (tighter crouch)");
     expect(dh < sh, "duck height shorter than standing");
 
-    /* High soarer: stand hits, duck clears */
-    expect(rects_overlap(sx, sy, sw, sh, RUNNER_X, SOAR_HIGH_Y, SOAR_W, SOAR_H),
-           "standing hits high soarer");
-    expect(!rects_overlap(dx, dy, dw, dh, RUNNER_X, SOAR_HIGH_Y, SOAR_W, SOAR_H),
-           "duck clears high soarer");
+    /* High ptero: stand hits, duck clears */
+    expect(rects_overlap(sx, sy, sw, sh, RUNNER_X, SOAR_HIGH_Y, PTERO_W, PTERO_H),
+           "standing hits high ptero");
+    expect(!rects_overlap(dx, dy, dw, dh, RUNNER_X, SOAR_HIGH_Y, PTERO_W, PTERO_H),
+           "duck clears high ptero");
 
     /* Mid / low: both postures collide → must jump */
-    expect(rects_overlap(sx, sy, sw, sh, RUNNER_X, SOAR_MID_Y, SOAR_W, SOAR_H),
-           "standing hits mid soarer");
-    expect(rects_overlap(dx, dy, dw, dh, RUNNER_X, SOAR_MID_Y, SOAR_W, SOAR_H),
-           "duck still hits mid soarer (jump)");
-    expect(rects_overlap(dx, dy, dw, dh, RUNNER_X, SOAR_LOW_Y, SOAR_W, SOAR_H),
-           "duck hits low soarer (jump)");
+    expect(rects_overlap(sx, sy, sw, sh, RUNNER_X, SOAR_MID_Y, PTERO_W, PTERO_H),
+           "standing hits mid ptero");
+    expect(rects_overlap(dx, dy, dw, dh, RUNNER_X, SOAR_MID_Y, PTERO_W, PTERO_H),
+           "duck still hits mid ptero (jump)");
+    expect(rects_overlap(dx, dy, dw, dh, RUNNER_X, SOAR_LOW_Y, PTERO_W, PTERO_H),
+           "duck hits low ptero (jump)");
+
+    /* Jump arc — Chrome-ish peak (~30–55 px on our field) */
+    float peak = jump_peak_height();
+    /* Chrome ~v=-10 / g=0.6 → ~80px; our field allows a similar arc. */
+    expect(peak >= 40.0f && peak <= 95.0f, "jump peak in Chrome-like band");
+
+    /* Speed ramp toward max */
+    expect(speed_after_steps(0) == SPEED_START, "speed starts at 6");
+    expect(speed_after_steps(1000) > SPEED_START + 0.5f, "speed ramps with distance");
+    expect(speed_after_steps(20000) == SPEED_MAX, "speed caps at 13");
 
     /* High-score board */
     int32_t hi[HI_N] = {0};
@@ -135,7 +189,7 @@ int main(void)
     expect(hi_insert(hi, 10) == 0, "below #5 rejected when board full");
     expect(hi_insert(hi, 70) == 4, "70 inserts into board");
 
-    /* Night mode cadence */
+    /* Night mode cadence (invert every 700) */
     expect(!night_at(0) && !night_at(699), "day before 700");
     expect(night_at(700) && night_at(1399), "night 700–1399");
     expect(!night_at(1400), "day again at 1400");
