@@ -84,7 +84,7 @@ set(SOLANA_OS_WAMR_AOT_SRCS
 )
 
 set(SOLANA_OS_SRCS
-    core/os.c core/launcher.c core/calibrate.c core/ui.c core/os_cloud.c core/os_settings.c core/os_wifi_boot.c
+    core/os.c core/launcher.c core/launcher_prefs.c core/calibrate.c core/ui.c core/os_cloud.c core/os_settings.c core/os_wifi_boot.c
     core/os_mesh.c core/os_bridge.c core/os_api.c core/os_socket.c core/os_data.c core/os_cmd.c core/os_ota.c
     core/os_battery.c core/battery_calc.c                                                  # one battery reading (2.4.0)
     core/ed25519.c
@@ -103,6 +103,8 @@ set(SOLANA_OS_SRCS
     apps/badge/badge_app.c
     apps/ledbadge/ledbadge_app.c
     apps/social_battery/social_battery_app.c
+    apps/wear_idle/wear_idle.c
+    apps/wear_mode/wear_mode_app.c
     apps/tgclient/tgclient_app.c
     apps/guide/guide_app.c apps/xdex/xdex_app.c apps/trade/trade_app.c apps/quests/quests_app.c
     apps/beacon/beacon_app.c

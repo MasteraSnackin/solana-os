@@ -17,4 +17,14 @@ menu "Solana OS"
             Channel badges park on for ESP-NOW (docs/MESH.md) until the
             server's hello says otherwise (MESH_CHANNEL on the server).
 
+
+    config SOLANA_OS_SD_SPI_SAFE_CLOCK
+        bool "Force microSD SPI to 20 MHz (safe fallback)"
+        default n
+        help
+            Prefer 20 MHz instead of 40 MHz for the shared SPI2 microSD.
+            Default builds try 40 MHz first (faster ROM/state loads) and fall
+            back to 20 MHz automatically if mount fails. Enable this only when
+            a specific card still misbehaves at 40 MHz after that retry.
+
 endmenu

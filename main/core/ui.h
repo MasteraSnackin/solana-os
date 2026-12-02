@@ -22,6 +22,24 @@ lv_obj_t *ui_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, cons
 lv_obj_t *ui_panel(lv_obj_t *parent, int x, int y, int w, int h);
 lv_obj_t *ui_gradient_bar(lv_obj_t *parent, int x, int y, int w, int h);
 
+// Role fonts from OS_SET_FONT_SCALE (Normal or Large). Prefer these over raw
+// sol_font_* for chrome and wear/nameplate-style text so Large mode helps at
+// arm's length. Existing glyph sets only — Large bumps body 14→20, title 20→32.
+bool ui_font_large(void);
+const lv_font_t *ui_font_body(void);        // 14 / 20
+const lv_font_t *ui_font_title(void);       // 20 / 32
+const lv_font_t *ui_font_display(void);     // 32 (same; largest available)
+const lv_font_t *ui_font_mono(void);        // mono 12 (unchanged; only size we ship)
+const lv_font_t *ui_font_wear_name(void);   // nameplate/wear name: 32
+const lv_font_t *ui_font_wear_title(void);  // nameplate/wear title: 20 / 32 when Large
+
+// Centered loading label + purple→green progress bar for emu / Doom launches.
+typedef struct ui_loading ui_loading_t;
+ui_loading_t *ui_loading_create(lv_obj_t *parent, const char *text);
+void ui_loading_set(ui_loading_t *load, int pct, const char *text);
+void ui_loading_delete(ui_loading_t *load);
+void ui_loading_release(ui_loading_t *load);
+
 // One-line key hint pinned to the bottom of an app root.
 lv_obj_t *ui_hint(lv_obj_t *root, const char *text);
 #define UI_HINT_H       16

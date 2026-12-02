@@ -290,9 +290,12 @@ static void sd_render_info(void)
     lv_label_set_text(s_sd_status, bsp_sd_state_str(in.state));
     lv_obj_set_style_text_color(s_sd_status, ui_col(sd_color(in.state)), 0);
     if (in.state == BSP_SD_MOUNTED) {
-        lv_label_set_text_fmt(s_sd_detail, "%s  %s  %lu MB  |  FAT %llu MB, %llu MB free\n%d item(s): %s",
-                              in.name, in.type, (unsigned long)in.card_mb, in.total_bytes >> 20,
-                              in.free_bytes >> 20, s_sd_file_count, s_sd_file_count ? s_sd_files : "(empty)");
+        lv_label_set_text_fmt(s_sd_detail,
+                              "%s  %s  %lu MB  |  %d MHz SPI  |  FAT %llu MB, %llu MB free\n%d item(s): %s",
+                              in.name, in.type, (unsigned long)in.card_mb,
+                              in.freq_khz > 0 ? (in.freq_khz + 500) / 1000 : 0,
+                              in.total_bytes >> 20, in.free_bytes >> 20, s_sd_file_count,
+                              s_sd_file_count ? s_sd_files : "(empty)");
     } else {
         lv_label_set_text_fmt(s_sd_detail, "%s\n%s", esp_err_to_name(in.last_err), sd_hint(in.state));
     }

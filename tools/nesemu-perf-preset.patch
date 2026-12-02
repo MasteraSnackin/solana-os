@@ -1,0 +1,23 @@
+--- a/main/apps/nesemu/nesemu_host.c
++++ b/main/apps/nesemu/nesemu_host.c
+@@ -12,6 +12,8 @@
+ #include "freertos/task.h"
+ #include "core/os.h"
+ #include "core/os_mem.h"
++#include "core/os_settings.h"
++#include "apps/emu_perf.h"
+ #include "apps/emu_pad.h"
+ #include "nesemu_host.h"
+ 
+@@ -425,6 +427,12 @@
+     s_nes->scanline_cycles = 0;
+     s_nes->fiq_cycles = (int)(236250000 / 11 / 12 / 60);
+     s_nes->autoframeskip = false;
++    {
++        emu_perf_preset_t preset = emu_perf_clamp(os_setting(OS_SET_EMU_NES));
++        s_frameskip = emu_perf_nes_frameskip(preset);
++        ESP_LOGI(TAG, "perf %s: frameskip %d", emu_perf_name(preset), s_frameskip);
++    }
+     s_skip_i = 0;
+     s_drawn = false;
+     s_save_dirty = false;

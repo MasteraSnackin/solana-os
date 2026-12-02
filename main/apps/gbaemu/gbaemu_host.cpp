@@ -13,8 +13,10 @@ extern "C" {
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "apps/emu_perf.h"
 #include "core/os.h"
 #include "core/os_mem.h"
+#include "core/os_settings.h"
 }
 #include "gbaemu_host.h"
 
@@ -60,6 +62,8 @@ static uint8_t *s_rom_pool;
 static int s_rom_pages;
 static int s_rom_pin_tags = GBA_ROM_PIN_TAGS;
 static int s_frameskip = 2;
+static int s_tiled_skip = 2;
+static int s_bitmap_skip = 5;
 static uint8_t *s_rom_slot[GBA_ROM_PAGES];
 static uint32_t s_rom_tag[GBA_ROM_PAGES];
 static uint32_t s_rom_stamp[GBA_ROM_PAGES];
@@ -593,10 +597,18 @@ extern "C" bool gba_core_boot(const char *rom_path, const char *sav_path)
         flashSetSize(FLASH_128K_SZ);
         rtcEnable(true);
     }
-    // Skip 2 (draw 1 of 3) on tiled modes. gba_core_frame raises that to
-    // skip 5 in bitmap modes 3/4/5 so Doom's Hangar gets more game time.
-    s_frameskip = 2;
-    SetFrameskip(s_frameskip);
+    // Preset from Settings → GBA speed. Balanced keeps Dave's skip 2 tiled /
+    // skip 5 bitmap; Quality draws more; Speed skips more.
+    {
+        emu_perf_preset_t preset = emu_perf_clamp(os_setting(OS_SET_EMU_GBA));
+        emu_perf_gba_t p = emu_perf_gba(preset);
+        s_tiled_skip = p.tiled_skip;
+        s_bitmap_skip = p.bitmap_skip;
+        s_frameskip = s_tiled_skip;
+        SetFrameskip(s_frameskip);
+        ESP_LOGI(TAG, "perf %s: tiled skip %d bitmap skip %d",
+                 emu_perf_name(preset), s_tiled_skip, s_bitmap_skip);
+    }
 
     // flashInit() filled save RAM with 0xFF; overlay a .sav after that.
     if (s_sav[0]) {
@@ -636,13 +648,10 @@ extern "C" int gba_core_frame(uint32_t buttons, const uint16_t **fb)
     s_drawn = 0;
     int n = 0;
     // Bitmap modes 3/4/5 are Doom's 3D / heavy frames. Extra skip there
-    // without a global skip on tiled games (Advance Wars stays skip 2).
-#ifndef GBA_BITMAP_SKIP
-#define GBA_BITMAP_SKIP  5
-#endif
+    // without a global skip on tiled games (Advance Wars stays tiled preset).
     {
         int mode = (int)(ioMem[0] & 7);
-        int want = (mode >= 3) ? GBA_BITMAP_SKIP : 2;
+        int want = (mode >= 3) ? s_bitmap_skip : s_tiled_skip;
         if (want != s_frameskip) {
             s_frameskip = want;
             SetFrameskip(s_frameskip);

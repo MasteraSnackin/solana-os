@@ -29,6 +29,7 @@ typedef struct {
     uint32_t card_mb;
     uint64_t total_bytes;
     uint64_t free_bytes;
+    int freq_khz;       // negotiated SPI clock (0 if not mounted)
 } bsp_sd_info_t;
 
 esp_err_t bsp_sd_mount(void);

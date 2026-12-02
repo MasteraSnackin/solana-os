@@ -42,6 +42,8 @@ extern const os_app_t app_update;       // hidden: Settings > Software update (a
 
 void os_start(void);
 void os_splash(void);
+// Update the boot splash bar (0..100) and optional step label.
+void os_splash_progress(int pct, const char *step);
 
 // Safe from any task. Takes effect after the current callback returns.
 void os_launch(const os_app_t *app);

@@ -43,6 +43,114 @@ lv_color_t ui_col(uint32_t c)
     return lv_color_hex(c);
 }
 
+bool ui_font_large(void)
+{
+    return os_setting(OS_SET_FONT_SCALE) == OS_FONT_LARGE;
+}
+
+const lv_font_t *ui_font_body(void)
+{
+    return ui_font_large() ? &sol_font_20 : &sol_font_14;
+}
+
+const lv_font_t *ui_font_title(void)
+{
+    return ui_font_large() ? &sol_font_32 : &sol_font_20;
+}
+
+const lv_font_t *ui_font_display(void)
+{
+    return &sol_font_32;
+}
+
+const lv_font_t *ui_font_mono(void)
+{
+    return &sol_mono_12;
+}
+
+const lv_font_t *ui_font_wear_name(void)
+{
+    return &sol_font_32;
+}
+
+const lv_font_t *ui_font_wear_title(void)
+{
+    return ui_font_large() ? &sol_font_32 : &sol_font_20;
+}
+
+struct ui_loading {
+    lv_obj_t *box;
+    lv_obj_t *label;
+    lv_obj_t *bar;
+};
+
+ui_loading_t *ui_loading_create(lv_obj_t *parent, const char *text)
+{
+    ui_loading_t *load = lv_malloc_zeroed(sizeof(*load));
+    if (!load) {
+        return NULL;
+    }
+    load->box = lv_obj_create(parent);
+    lv_obj_remove_style_all(load->box);
+    lv_obj_set_size(load->box, OS_ROOT_W - 48, 64);
+    lv_obj_align(load->box, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_scrollable(load->box, false);
+
+    load->label = ui_label(load->box, ui_font_body(), COL_TEXT, text ? text : "Loading…");
+    lv_obj_set_width(load->label, OS_ROOT_W - 56);
+    lv_obj_set_style_text_align(load->label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(load->label, LV_ALIGN_TOP_MID, 0, 0);
+
+    load->bar = lv_bar_create(load->box);
+    lv_obj_set_size(load->bar, OS_ROOT_W - 80, 10);
+    lv_obj_align(load->bar, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_bar_set_range(load->bar, 0, 100);
+    lv_bar_set_value(load->bar, 8, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(load->bar, ui_col(COL_PANEL_HI), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(load->bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(load->bar, 5, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(load->bar, ui_col(COL_PURPLE), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(load->bar, lv_color_hex(COL_GREEN), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(load->bar, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(load->bar, 5, LV_PART_INDICATOR);
+    return load;
+}
+
+void ui_loading_set(ui_loading_t *load, int pct, const char *text)
+{
+    if (!load) {
+        return;
+    }
+    if (text) {
+        lv_label_set_text(load->label, text);
+    }
+    if (pct < 0) {
+        pct = 0;
+    } else if (pct > 100) {
+        pct = 100;
+    }
+    lv_bar_set_value(load->bar, pct, LV_ANIM_OFF);
+}
+
+void ui_loading_delete(ui_loading_t *load)
+{
+    if (!load) {
+        return;
+    }
+    if (load->box) {
+        lv_obj_delete(load->box);
+    }
+    lv_free(load);
+}
+
+void ui_loading_release(ui_loading_t *load)
+{
+    if (!load) {
+        return;
+    }
+    lv_free(load);
+}
+
 lv_obj_t *ui_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *text)
 {
     lv_obj_t *l = lv_label_create(parent);
