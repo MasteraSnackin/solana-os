@@ -65,6 +65,7 @@ set(SOLANA_OS_SRCS
     apps/snake/snake_app.c
     apps/tetris/tetris_app.c
     apps/dino/dino_app.c
+    apps/rom_browser.c
     apps/gbemu/gbemu_app.c
     apps/gbemu/walnut_cgb_cpu.c
     apps/gbaemu/gbaemu_app.c

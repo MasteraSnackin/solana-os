@@ -53,6 +53,7 @@
 #include "core/os_mem.h"
 #include "core/ui.h"
 #include "apps/emu_pad.h"
+#include "apps/rom_browser.h"
 
 #define ENABLE_SOUND                 0
 #define ENABLE_LCD                   1
@@ -70,7 +71,6 @@ static const char *TAG = "gbemu";
 #define SAVE_EVERY_US   (60 * 1000000LL)
 #define SAVE_IDLE_US    (1 * 1000000LL)
 #define ROM_MAX         (4u << 20)
-#define MAX_ROMS        48
 #define PATH_MAX_LEN    200
 /* emu_t holds struct gb_s (~50 KB with CGB WRAM/VRAM) — keep SRAM free. */
 #define SRAM_KEEP       (64 * 1024)
@@ -108,7 +108,7 @@ static volatile bool s_quit;
 static volatile bool s_back_to_list;
 static int64_t s_exit_since, s_save_since;
 static bool s_save_armed = true;
-static lv_obj_t *s_root, *s_msg, *s_hint;
+static lv_obj_t *s_root, *s_msg, *s_hint, *s_path_lbl;
 static uint16_t *s_blit_fb[GB_BLIT_BUFS];
 static TaskHandle_t s_blit_task;
 static SemaphoreHandle_t s_blit_kick;
@@ -119,8 +119,7 @@ static volatile int s_blit_sending = -1;
 static volatile int s_draw;
 static volatile bool s_blit_quit;
 static ui_list_t *s_list;
-static EXT_RAM_BSS_ATTR char s_roms[MAX_ROMS][PATH_MAX_LEN];
-static int s_rom_count;
+static EXT_RAM_BSS_ATTR rom_browser_t s_browser;
 static emu_pad_t s_pad;
 
 static IRAM_ATTR uint8_t rom_read(struct gb_s *gb, const uint_fast32_t addr)
@@ -507,6 +506,7 @@ static void free_emu(emu_t *e)
 }
 
 static void show_picker(void);
+static void picker_forget_ui(void);
 
 static void back_to_list(void *arg)
 {
@@ -530,6 +530,7 @@ static void back_to_list(void *arg)
     play_video(false);
     if (s_root) {
         lv_obj_clean(s_root);
+        picker_forget_ui();
         show_picker();
     }
 }
@@ -645,32 +646,36 @@ static bool is_rom(const char *name)
     return dot && (!strcasecmp(dot, ".gb") || !strcasecmp(dot, ".gbc"));
 }
 
-static void scan(const char *dir)
-{
-    DIR *d = opendir(dir);
-    if (!d) {
-        return;
-    }
-    struct dirent *de;
-    while ((de = readdir(d)) && s_rom_count < MAX_ROMS) {
-        size_t dl = strlen(dir), nl = strlen(de->d_name);
-        if (is_rom(de->d_name) && dl + 1 + nl < PATH_MAX_LEN) {
-            char *p = s_roms[s_rom_count++];
-            memcpy(p, dir, dl);
-            p[dl] = '/';
-            memcpy(p + dl + 1, de->d_name, nl + 1);
-            ESP_LOGI(TAG, "rom %d %s", s_rom_count - 1, de->d_name);
-        }
-    }
-    closedir(d);
-}
-
 static void rom_row(int i, ui_row_t *row, void *ctx)
 {
     (void)ctx;
-    const char *slash = strrchr(s_roms[i], '/');
-    strlcpy(row->title, slash ? slash + 1 : s_roms[i], sizeof(row->title));
-    strlcpy(row->sub, s_roms[i], sizeof(row->sub));
+    rom_browser_fill_row(&s_browser, i, row);
+}
+
+static void picker_forget_ui(void)
+{
+    s_list = NULL;
+    s_hint = s_msg = s_path_lbl = NULL;
+}
+
+static void clear_picker_ui(void)
+{
+    if (s_list) {
+        ui_list_show(s_list, false);
+        s_list = NULL;
+    }
+    if (s_hint) {
+        lv_obj_delete(s_hint);
+        s_hint = NULL;
+    }
+    if (s_msg) {
+        lv_obj_delete(s_msg);
+        s_msg = NULL;
+    }
+    if (s_path_lbl) {
+        lv_obj_delete(s_path_lbl);
+        s_path_lbl = NULL;
+    }
 }
 
 static void message(const char *text)
@@ -683,9 +688,7 @@ static void message(const char *text)
 
 static void show_picker(void)
 {
-    s_list = NULL;
-    s_msg = s_hint = NULL;
-    s_rom_count = 0;
+    clear_picker_ui();
 
     bsp_sd_info_t in;
     bsp_sd_get_info(&in);
@@ -693,14 +696,29 @@ static void show_picker(void)
         message("No microSD card.\nInsert one with a .gb file in /roms.");
         return;
     }
-    scan(ROMS_DIR);
-    if (!s_rom_count) {
+    rom_browser_scan(&s_browser);
+    ESP_LOGI(TAG, "picker %d entries in %s", s_browser.count, s_browser.cwd);
+    if (!s_browser.count) {
         message("No ROM found.\nCopy a .gb or .gbc file to /roms on the card.");
         return;
     }
-    s_list = ui_list_create(s_root, 0, OS_ROOT_H - UI_HINT_H, rom_row, NULL);
-    ui_list_set_count(s_list, s_rom_count);
-    s_hint = ui_hint(s_root, LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT play   CANCEL exit");
+
+    s_path_lbl = ui_label(s_root, &sol_mono_12, COL_DIM, "");
+    lv_label_set_text_fmt(s_path_lbl, "roms%s", rom_browser_rel_cwd(&s_browser));
+    lv_obj_set_width(s_path_lbl, OS_ROOT_W - 12);
+    lv_label_set_long_mode(s_path_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s_path_lbl, LV_ALIGN_TOP_LEFT, 6, 2);
+
+    const int path_h = 18;
+    s_list = ui_list_create(s_root, path_h, OS_ROOT_H - UI_HINT_H - path_h, rom_row, NULL);
+    ui_list_set_count(s_list, s_browser.count);
+    if (s_browser.focus >= 0) {
+        ui_list_select(s_list, s_browser.focus);
+    }
+    s_hint = ui_hint(s_root,
+                     rom_browser_at_root(&s_browser)
+                         ? LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT play   CANCEL exit"
+                         : LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT open   CANCEL back");
 }
 
 static void start(const char *path)
@@ -718,18 +736,8 @@ static void start(const char *path)
         e->pal[i] = lv_color_to_u16(lv_color_hex(PALETTE_HEX[i]));
     }
 
-    if (s_list) {
-        ui_list_show(s_list, false);
-        s_list = NULL;
-    }
-    if (s_hint) {
-        lv_obj_delete(s_hint);
-        s_hint = NULL;
-    }
-    if (s_msg) {
-        lv_obj_delete(s_msg);
-        s_msg = NULL;
-    }
+    clear_picker_ui();
+    rom_browser_remember(&s_browser, path);
     play_video(true);
     if (s_blit_fb[0]) {
         e->fb = s_blit_fb[0];
@@ -741,6 +749,7 @@ static void start(const char *path)
             play_video(false);
             os_toast("Out of memory");
             lv_obj_clean(s_root);
+            picker_forget_ui();
             show_picker();
             return;
         }
@@ -764,6 +773,7 @@ static void start(const char *path)
         s_task = NULL;
         play_video(false);
         lv_obj_clean(s_root);
+        picker_forget_ui();
         show_picker();
         return;
     }
@@ -778,6 +788,8 @@ static void enter(lv_obj_t *root)
     s_done = NULL;
     s_quit = false;
     s_back_to_list = false;
+    s_path_lbl = NULL;
+    rom_browser_init(&s_browser, ROMS_DIR, "gbemu", is_rom);
     show_picker();
 }
 
@@ -808,14 +820,32 @@ static bool key(os_key_t k, bool repeat)
     if (s_task) {
         return true;
     }
-    if (s_list && k == OS_KEY_SELECT && !repeat) {
+    if (!s_list) {
+        return false;
+    }
+    if (k == OS_KEY_SELECT && !repeat) {
         int i = ui_list_selected(s_list);
-        if (i >= 0) {
-            start(s_roms[i]);
+        if (i < 0) {
+            return true;
+        }
+        if (rom_browser_enter_dir(&s_browser, i)) {
+            show_picker();
+            return true;
+        }
+        const char *path = rom_browser_rom_path(&s_browser, i);
+        if (path) {
+            start(path);
         }
         return true;
     }
-    return s_list && ui_list_key(s_list, k, repeat);
+    if (k == OS_KEY_BACK && !repeat) {
+        if (rom_browser_up(&s_browser)) {
+            show_picker();
+            return true;
+        }
+        return false;
+    }
+    return ui_list_key(s_list, k, repeat);
 }
 
 const os_app_t app_gbemu = {
