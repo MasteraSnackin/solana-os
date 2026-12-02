@@ -44,6 +44,18 @@ static inline bool snes_core_save_dirty(void)
     return false;
 }
 
+static inline bool snes_core_state_save(const char *path)
+{
+    (void)path;
+    return false;
+}
+
+static inline bool snes_core_state_load(const char *path)
+{
+    (void)path;
+    return false;
+}
+
 static inline const char *snes_core_title(void)
 {
     return "";
@@ -63,6 +75,8 @@ void snes_core_halt(void);
 int snes_core_frame(uint32_t joy, const uint16_t **fb);
 void snes_core_save(const char *sav_path, bool force);
 bool snes_core_save_dirty(void);
+bool snes_core_state_save(const char *path);
+bool snes_core_state_load(const char *path);
 const char *snes_core_title(void);
 int snes_core_frameskip(void);
 

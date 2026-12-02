@@ -26,12 +26,13 @@
 //   SELECT+CANCEL         START (second mapping; does not steal HOME)
 //   LEFT+RIGHT            SELECT
 //   SELECT+START          exit to ROM list  (badge SELECT + UP+DOWN)
-//   SELECT+A              write battery .sav now  (NES SELECT + A:
-//                         LEFT+RIGHT + badge SELECT)
-//   BOOT (HOME)           OS exit; save RAM is written
+//   SELECT+A              save state to current slot (.ssN on SD)
+//   SELECT+B              load state from current slot
+//   START+LEFT / RIGHT    previous / next save-state slot (0–9)
+//   BOOT (HOME)           OS exit; battery SRAM is written
 //   console `key start|a|b [ms]` injects those NES buttons (default 2000)
-// Battery SRAM is written to <rom>.sav next to the ROM (same basename), on
-// those chords, when the save buffer changes, and on quit.
+// Battery SRAM still auto-writes to <rom>.sav when dirty and on quit.
+// Save states are SNSS <rom>.ss0 … <rom>.ss9 next to the ROM.
 
 #include <dirent.h>
 #include <stdio.h>
@@ -53,6 +54,7 @@
 #include "core/os.h"
 #include "core/ui.h"
 #include "apps/emu_pad.h"
+#include "apps/emu_state.h"
 #include "nesemu_host.h"
 
 static const char *TAG = "nesemu";
@@ -96,8 +98,10 @@ static volatile int s_blit_shot = -1;
 static volatile bool s_blit_quit;
 static volatile unsigned s_fb_nonblack;
 static volatile bool s_have_picture;
-static int64_t s_exit_since, s_save_since;
-static bool s_save_armed = true;
+static int64_t s_exit_since, s_state_since;
+static bool s_state_armed = true;
+static bool s_slot_armed = true;
+static int s_state_slot;
 static lv_obj_t *s_root, *s_msg, *s_hint;
 static ui_list_t *s_list;
 static EXT_RAM_BSS_ATTR char s_roms[MAX_ROMS][PATH_MAX_LEN];
@@ -125,6 +129,14 @@ static uint32_t joypad(void)
     return held;
 }
 
+static void toast_slot(void)
+{
+    char msg[24];
+    snprintf(msg, sizeof(msg), "Slot %d%s", s_state_slot,
+             emu_state_exists(s_play_path, s_state_slot) ? "" : " (empty)");
+    os_toast(msg);
+}
+
 static void chords(int64_t now)
 {
     if (s_pad.exit_chord) {
@@ -138,15 +150,32 @@ static void chords(int64_t now)
         s_exit_since = 0;
     }
 
-    if (s_pad.save_chord) {
-        if (s_save_armed && (!s_save_since || now - s_save_since >= CHORD_MS * 1000LL)) {
-            nes_core_save(s_sav_path, true);
-            s_save_since = now;
-            s_save_armed = false;
+    if (s_pad.slot_dec_chord || s_pad.slot_inc_chord) {
+        if (s_slot_armed) {
+            s_state_slot = emu_state_clamp_slot(
+                s_state_slot + (s_pad.slot_inc_chord ? 1 : -1));
+            nes_core_state_set_slot(s_state_slot);
+            toast_slot();
+            s_slot_armed = false;
         }
     } else {
-        s_save_armed = true;
-        s_save_since = 0;
+        s_slot_armed = true;
+    }
+
+    if (s_pad.save_chord || s_pad.load_chord) {
+        if (s_state_armed && (!s_state_since || now - s_state_since >= CHORD_MS * 1000LL)) {
+            nes_core_state_set_slot(s_state_slot);
+            if (s_pad.save_chord) {
+                os_toast(nes_core_state_save() ? "State saved" : "State save failed");
+            } else {
+                os_toast(nes_core_state_load() ? "State loaded" : "No state / load failed");
+            }
+            s_state_since = now;
+            s_state_armed = false;
+        }
+    } else {
+        s_state_armed = true;
+        s_state_since = 0;
     }
 }
 
@@ -451,8 +480,11 @@ static void emu_task(void *arg)
         ESP_LOGW(TAG, "pack buffers unavailable; stretch 320x240 on the emu task");
     }
     ESP_LOGI(TAG, "running %s", nes_core_title()[0] ? nes_core_title() : path);
-    s_exit_since = s_save_since = 0;
-    s_save_armed = true;
+    s_exit_since = s_state_since = 0;
+    s_state_armed = true;
+    s_slot_armed = true;
+    s_state_slot = 0;
+    nes_core_state_set_slot(0);
     emu_pad_reset(&s_pad);
 
     int64_t next = esp_timer_get_time(), last_save = next, stat_t = next, last_touch = next;
@@ -638,7 +670,7 @@ static void start(const char *path)
         show_picker();
         return;
     }
-    os_toast("UP+DOWN or SELECT+CANCEL = Start");
+    os_toast("SELECT+A/B = state  START+LEFT/RIGHT = slot");
 #endif
 }
 

@@ -75,6 +75,7 @@ set(SOLANA_OS_SNES_SRCS
     ${SOLANA_OS_SNES_VENDOR}/src/ppu_.c
     ${SOLANA_OS_SNES_VENDOR}/src/gfx.c
     ${SOLANA_OS_SNES_VENDOR}/src/tile.c
+    ${SOLANA_OS_SNES_VENDOR}/src/snapshot.c
 )
 
 # doomgeneric (Chocolate Doom / ESP-DOOM). ESP-IDF only; doom_app.c stubs
