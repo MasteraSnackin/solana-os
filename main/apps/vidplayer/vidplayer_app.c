@@ -321,6 +321,7 @@ static void back_to_list(void *arg)
         vSemaphoreDelete(s_done);
         s_done = NULL;
     }
+    os_background_unpause();
     play_video(false);
     if (s_root) {
         lv_obj_clean(s_root);
@@ -331,6 +332,9 @@ static void back_to_list(void *arg)
 static void play_task(void *arg)
 {
     (void)arg;
+    // Same radio/mesh/cloud/BLE park as the emulators — MJPEG decode + blit
+    // needs the core; restore when returning to the picker or leaving.
+    os_background_pause();
     int64_t next = esp_timer_get_time();
     int shown = 0, late = 0;
     int64_t stat_t = next;
@@ -485,6 +489,8 @@ static void start_clip(int idx)
         lv_obj_set_hidden(s_root, true);
     }
 
+    // Park radios before the PSRAM stack task (same pattern as GBA/SNES).
+    os_background_pause();
     s_done = xSemaphoreCreateBinary();
     if (!s_done ||
         xTaskCreateWithCaps(play_task, "vidplayer", TASK_STACK, NULL, TASK_PRIO, &s_task,
@@ -496,6 +502,7 @@ static void start_clip(int idx)
             s_done = NULL;
         }
         s_task = NULL;
+        os_background_unpause();
         play_video(false);
         if (s_root) {
             lv_obj_clean(s_root);
@@ -570,6 +577,7 @@ static void leave(void)
 {
     s_back_to_list = false;
     stop_play(true);
+    os_background_unpause();
     free_bufs();
     s_root = NULL;
 }

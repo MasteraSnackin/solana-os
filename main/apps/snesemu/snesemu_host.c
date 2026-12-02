@@ -11,7 +11,9 @@
 #include "freertos/task.h"
 #include "core/os.h"
 #include "core/os_mem.h"
+#include "core/os_settings.h"
 #include "apps/emu_pad.h"
+#include "apps/emu_perf.h"
 #include "snesemu_host.h"
 
 #include "snes9x.h"
@@ -173,8 +175,23 @@ static size_t sram_bytes(void)
     return n;
 }
 
+static void apply_perf_preset(void)
+{
+    emu_perf_preset_t preset = emu_perf_clamp(os_setting(OS_SET_EMU_SNES));
+    emu_perf_snes_t p = emu_perf_snes(preset);
+    s_frameskip = p.frameskip;
+    overclock_cycles = p.overclock;
+    one_c = p.one_c;
+    slow_one_c = p.slow_one_c;
+    two_c = p.two_c;
+    ESP_LOGI(TAG, "perf %s: frameskip %d overclock %d (%d/%d/%d)",
+             emu_perf_name(preset), s_frameskip, (int)overclock_cycles,
+             one_c, slow_one_c, two_c);
+}
+
 static void settings_defaults(void)
 {
+    apply_perf_preset();
     memset(&Settings, 0, sizeof(Settings));
     Settings.JoystickEnabled = FALSE;
     Settings.SoundPlaybackRate = 0;
@@ -184,7 +201,7 @@ static void settings_defaults(void)
     Settings.DisableSoundEcho = TRUE;
     Settings.APUEnabled = FALSE;
     Settings.H_Max = SNES_CYCLES_PER_SCANLINE;
-    Settings.SkipFrames = SNES_FRAMESKIP;
+    Settings.SkipFrames = s_frameskip;
     Settings.Shutdown = Settings.ShutdownMaster = TRUE;
     Settings.FrameTimePAL = 20000;
     Settings.FrameTimeNTSC = 16667;

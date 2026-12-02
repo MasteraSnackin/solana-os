@@ -8,6 +8,9 @@ typedef enum {
     OS_SET_THEME,           // OS_THEME_DARK (default) or OS_THEME_LIGHT; see ui_col()
     OS_SET_BRIGHTNESS,      // screen backlight level 1..OS_BRIGHTNESS_MAX (default: brightest); see os_brightness_apply()
     OS_SET_LCD_INVERT,      // 1 (default: production panels) or 0 (prototypes): colour inversion; see os_invert_apply()
+    OS_SET_EMU_NES,         // emu_perf_preset_t for NES (default Quality / skip 0)
+    OS_SET_EMU_SNES,        // emu_perf_preset_t for SNES (default Balanced / skip 3)
+    OS_SET_EMU_GBA,         // emu_perf_preset_t for GBA (default Balanced / skip 2)
     OS_SET_COUNT,
 } os_setting_t;
 

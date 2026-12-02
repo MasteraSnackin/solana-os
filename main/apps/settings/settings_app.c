@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "apps/emu_perf.h"
 #include "core/os.h"
 #include "core/os_api.h"
 #include "core/os_cloud.h"
@@ -15,7 +16,18 @@
 #include "core/os_settings.h"
 #include "core/ui.h"
 
-enum { ROW_THEME, ROW_BRIGHTNESS, ROW_INVERT, ROW_UPDATE, ROW_CALIB, ROW_RESET, ROW_COUNT };
+enum {
+    ROW_THEME,
+    ROW_BRIGHTNESS,
+    ROW_INVERT,
+    ROW_EMU_NES,
+    ROW_EMU_SNES,
+    ROW_EMU_GBA,
+    ROW_UPDATE,
+    ROW_CALIB,
+    ROW_RESET,
+    ROW_COUNT
+};
 
 static ui_list_t *s_list;
 
@@ -52,6 +64,35 @@ static void row(int i, ui_row_t *r, void *ctx)
         strlcpy(r->sub, on ? "Turn it off only if red looks cyan" : "For prototype badges; on if red looks cyan",
                 sizeof(r->sub));
         strlcpy(r->right, on ? "On" : "Off", sizeof(r->right));
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_EMU_NES: {
+        emu_perf_preset_t p = emu_perf_clamp(os_setting(OS_SET_EMU_NES));
+        strlcpy(r->title, "NES speed", sizeof(r->title));
+        snprintf(r->sub, sizeof(r->sub), "Frameskip %d — applies next ROM",
+                 emu_perf_nes_frameskip(p));
+        strlcpy(r->right, emu_perf_short(p), sizeof(r->right));
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_EMU_SNES: {
+        emu_perf_preset_t p = emu_perf_clamp(os_setting(OS_SET_EMU_SNES));
+        emu_perf_snes_t s = emu_perf_snes(p);
+        strlcpy(r->title, "SNES speed", sizeof(r->title));
+        snprintf(r->sub, sizeof(r->sub), "Skip %d%s — applies next ROM",
+                 s.frameskip, s.overclock ? " + CPU OC" : "");
+        strlcpy(r->right, emu_perf_short(p), sizeof(r->right));
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_EMU_GBA: {
+        emu_perf_preset_t p = emu_perf_clamp(os_setting(OS_SET_EMU_GBA));
+        emu_perf_gba_t g = emu_perf_gba(p);
+        strlcpy(r->title, "GBA speed", sizeof(r->title));
+        snprintf(r->sub, sizeof(r->sub), "Skip %d tiled / %d bitmap — next ROM",
+                 g.tiled_skip, g.bitmap_skip);
+        strlcpy(r->right, emu_perf_short(p), sizeof(r->right));
         r->right_color = COL_TEXT;
         break;
     }
@@ -143,7 +184,10 @@ static bool on_key(os_key_t k, bool repeat)
         set_brightness(k);
         return true;
     }
-    bool change = k == OS_KEY_SELECT || ((k == OS_KEY_LEFT || k == OS_KEY_RIGHT) && (i == ROW_THEME || i == ROW_INVERT));
+    bool emu_row = (i == ROW_EMU_NES || i == ROW_EMU_SNES || i == ROW_EMU_GBA);
+    bool change = k == OS_KEY_SELECT ||
+                  ((k == OS_KEY_LEFT || k == OS_KEY_RIGHT) &&
+                   (i == ROW_THEME || i == ROW_INVERT || emu_row));
     if (!change || repeat) {
         return k != OS_KEY_BACK;
     }
@@ -157,6 +201,18 @@ static bool on_key(os_key_t k, bool repeat)
         os_invert_apply();
         ui_list_refresh(s_list);
         break;
+    case ROW_EMU_NES:
+    case ROW_EMU_SNES:
+    case ROW_EMU_GBA: {
+        os_setting_t set = (i == ROW_EMU_NES) ? OS_SET_EMU_NES
+                         : (i == ROW_EMU_SNES) ? OS_SET_EMU_SNES
+                                               : OS_SET_EMU_GBA;
+        emu_perf_preset_t cur = emu_perf_clamp(os_setting(set));
+        emu_perf_preset_t next = (k == OS_KEY_LEFT) ? emu_perf_prev(cur) : emu_perf_next(cur);
+        os_setting_set(set, (int)next);
+        ui_list_refresh(s_list);
+        break;
+    }
     case ROW_UPDATE:
         os_launch(&app_update);
         break;
