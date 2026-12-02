@@ -29,6 +29,11 @@
 // microSD (SPI mode, no card-detect or write-protect lines)
 #define BOARD_SD_CS             4
 
+// Prefer 40 MHz for ROM / MJPEG reads; mount falls back to 20 MHz on failure.
+// Override at build time with CONFIG_SOLANA_OS_SD_SPI_SAFE_CLOCK (forces 20).
+#define BOARD_SD_SPI_FREQ_KHZ           40000
+#define BOARD_SD_SPI_FALLBACK_FREQ_KHZ  20000
+
 // I2C: TCA9534 I/O expander, P0..P5 = PB1..PB6 (active low), P6/P7 unconnected
 #define BOARD_I2C_PORT          I2C_NUM_0
 #define BOARD_I2C_SCL           23

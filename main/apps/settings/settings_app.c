@@ -14,12 +14,14 @@
 #include "core/os_api.h"
 #include "core/os_cloud.h"
 #include "esp_app_desc.h"
+#include "core/launcher_prefs.h"
+#include "apps/emu_perf.h"
 #include "core/os_settings.h"
 #include "core/ui.h"
 #include "game/gossip.h"
 #include "game/gossip_role.h"
 
-enum { ROW_THEME, ROW_BRIGHTNESS, ROW_INVERT, ROW_GOSSIP, ROW_LEADER, ROW_UPDATE, ROW_CALIB, ROW_RESET, ROW_COUNT };
+enum { ROW_THEME, ROW_SKIN, ROW_LAYOUT, ROW_FONT, ROW_BRIGHTNESS, ROW_INVERT, ROW_EMU_NES, ROW_EMU_SNES, ROW_EMU_GBA, ROW_GOSSIP, ROW_LEADER, ROW_UPDATE, ROW_CALIB, ROW_RESET, ROW_COUNT };
 
 static ui_list_t *s_list;
 
@@ -32,6 +34,42 @@ static void row(int i, ui_row_t *r, void *ctx)
         strlcpy(r->sub, light ? "Black on white, QR code included" : "White on black, QR code included",
                 sizeof(r->sub));
         strlcpy(r->right, light ? "Light" : "Dark", sizeof(r->right));
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_SKIN: {
+        int skin = os_setting(OS_SET_LAUNCHER_SKIN);
+        strlcpy(r->title, "Launcher skin", sizeof(r->title));
+        if (skin == OS_LAUNCHER_SKIN_SCOTT) {
+            strlcpy(r->sub, "Scott vs World comic fight roster", sizeof(r->sub));
+            strlcpy(r->right, "Scott", sizeof(r->right));
+        } else if (skin == OS_LAUNCHER_SKIN_NIGHT) {
+            strlcpy(r->sub, "Dark night stage — dim panels, cyan focus", sizeof(r->sub));
+            strlcpy(r->right, "Night", sizeof(r->right));
+        } else {
+            strlcpy(r->sub, "Pocket-battle bright tiles", sizeof(r->sub));
+            strlcpy(r->right, "Pocket", sizeof(r->right));
+        }
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_LAYOUT: {
+        bool list = os_setting(OS_SET_LAUNCHER_LAYOUT) == OS_LAUNCHER_LAYOUT_LIST;
+        strlcpy(r->title, "Launcher view", sizeof(r->title));
+        strlcpy(r->sub, list ? "Single-column list with big focus mark"
+                             : "Paged 3×2 icon grid",
+                sizeof(r->sub));
+        strlcpy(r->right, list ? "List" : "Grid", sizeof(r->right));
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_FONT: {
+        bool large = os_setting(OS_SET_FONT_SCALE) == OS_FONT_LARGE;
+        strlcpy(r->title, "Text size", sizeof(r->title));
+        strlcpy(r->sub, large ? "Large body/title fonts for arm's-length wear"
+                              : "Normal system fonts",
+                sizeof(r->sub));
+        strlcpy(r->right, large ? "Large" : "Normal", sizeof(r->right));
         r->right_color = COL_TEXT;
         break;
     }
@@ -56,6 +94,21 @@ static void row(int i, ui_row_t *r, void *ctx)
         strlcpy(r->sub, on ? "Turn it off only if red looks cyan" : "For prototype badges; on if red looks cyan",
                 sizeof(r->sub));
         strlcpy(r->right, on ? "On" : "Off", sizeof(r->right));
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_EMU_NES:
+    case ROW_EMU_SNES:
+    case ROW_EMU_GBA: {
+        os_setting_t set = i == ROW_EMU_NES ? OS_SET_EMU_NES
+                         : i == ROW_EMU_SNES ? OS_SET_EMU_SNES
+                                             : OS_SET_EMU_GBA;
+        emu_perf_preset_t p = emu_perf_clamp(os_setting(set));
+        strlcpy(r->title, i == ROW_EMU_NES ? "NES speed"
+                         : i == ROW_EMU_SNES ? "SNES speed"
+                                            : "GBA speed", sizeof(r->title));
+        strlcpy(r->sub, "Quality · Balanced · Speed (applies next ROM)", sizeof(r->sub));
+        strlcpy(r->right, emu_perf_short(p), sizeof(r->right));
         r->right_color = COL_TEXT;
         break;
     }
@@ -164,7 +217,11 @@ static bool on_key(os_key_t k, bool repeat)
         set_brightness(k);
         return true;
     }
-    bool change = k == OS_KEY_SELECT || ((k == OS_KEY_LEFT || k == OS_KEY_RIGHT) && (i == ROW_THEME || i == ROW_INVERT || i == ROW_GOSSIP || i == ROW_LEADER));
+    bool change = k == OS_KEY_SELECT
+               || ((k == OS_KEY_LEFT || k == OS_KEY_RIGHT)
+                   && (i == ROW_THEME || i == ROW_SKIN || i == ROW_LAYOUT || i == ROW_FONT
+                       || i == ROW_INVERT || i == ROW_EMU_NES || i == ROW_EMU_SNES
+                       || i == ROW_EMU_GBA || i == ROW_GOSSIP || i == ROW_LEADER));
     if (!change || repeat) {
         return k != OS_KEY_BACK;
     }
@@ -173,6 +230,49 @@ static bool on_key(os_key_t k, bool repeat)
         os_setting_set(OS_SET_THEME, ui_light() ? OS_THEME_DARK : OS_THEME_LIGHT);
         os_theme_apply();       // rebuilds this app too; s_list is new afterwards
         break;
+    case ROW_SKIN: {
+        int cur = os_setting(OS_SET_LAUNCHER_SKIN);
+        int next = (cur == OS_LAUNCHER_SKIN_POCKET) ? OS_LAUNCHER_SKIN_SCOTT
+                 : (cur == OS_LAUNCHER_SKIN_SCOTT)  ? OS_LAUNCHER_SKIN_NIGHT
+                                                   : OS_LAUNCHER_SKIN_POCKET;
+        os_setting_set(OS_SET_LAUNCHER_SKIN, next);
+        ui_list_refresh(s_list);
+        os_toast(next == OS_LAUNCHER_SKIN_SCOTT ? "Scott skin — open home"
+               : next == OS_LAUNCHER_SKIN_NIGHT ? "Night skin — open home"
+                                                : "Pocket skin — open home");
+        break;
+    }
+    case ROW_LAYOUT: {
+        int cur = os_setting(OS_SET_LAUNCHER_LAYOUT);
+        int next = (cur == OS_LAUNCHER_LAYOUT_LIST) ? OS_LAUNCHER_LAYOUT_GRID
+                                                    : OS_LAUNCHER_LAYOUT_LIST;
+        os_setting_set(OS_SET_LAUNCHER_LAYOUT, next);
+        ui_list_refresh(s_list);
+        os_toast(next == OS_LAUNCHER_LAYOUT_LIST ? "List view — open home"
+                                                 : "Grid view — open home");
+        break;
+    }
+    case ROW_FONT: {
+        int cur = os_setting(OS_SET_FONT_SCALE);
+        int next = cur == OS_FONT_LARGE ? OS_FONT_NORMAL : OS_FONT_LARGE;
+        os_setting_set(OS_SET_FONT_SCALE, next);
+        ui_list_refresh(s_list);
+        os_toast(next == OS_FONT_LARGE ? "Large text" : "Normal text");
+        break;
+    }
+    case ROW_EMU_NES:
+    case ROW_EMU_SNES:
+    case ROW_EMU_GBA: {
+        os_setting_t set = i == ROW_EMU_NES ? OS_SET_EMU_NES
+                         : i == ROW_EMU_SNES ? OS_SET_EMU_SNES
+                                             : OS_SET_EMU_GBA;
+        emu_perf_preset_t cur = emu_perf_clamp(os_setting(set));
+        emu_perf_preset_t next = (k == OS_KEY_LEFT) ? emu_perf_prev(cur) : emu_perf_next(cur);
+        os_setting_set(set, next);
+        ui_list_refresh(s_list);
+        os_toast("%s", emu_perf_name(next));
+        break;
+    }
     case ROW_INVERT:
         os_setting_set(OS_SET_LCD_INVERT, !os_setting(OS_SET_LCD_INVERT));
         os_invert_apply();

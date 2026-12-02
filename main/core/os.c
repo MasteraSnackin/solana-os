@@ -25,15 +25,17 @@
 #include "os_settings.h"
 #include "os_battery.h"
 #include "os_service.h"
+#include "launcher_prefs.h"
 #include "ui.h"
 
 static const char *TAG = "os";
 
 #define REPEAT_DELAY_MS     400
-#define REPEAT_RATE_MS      90
+#define REPEAT_RATE_MS      70      // held d-pad / list scroll (was 90)
 #define TOAST_MS            2200
 #define STATUS_EVERY_MS     1000
 #define STATUS_PLAY_MS      5000    // battery only, while a ROM owns the chip
+#define BACK_HOLD_MS        REPEAT_DELAY_MS   // hold-CANCEL → quick switcher
 
 typedef enum { EV_BUTTONS, EV_KEY, EV_LAUNCH, EV_SHOT, EV_CALL } ev_kind_t;
 typedef struct {
@@ -52,6 +54,8 @@ static int64_t s_toast_until;
 static void (*s_usb_cb)(void);          // os_on_usb_power: waiting for USB power
 static bool s_usb;                      // the last battery reading said USB (or no sense)
 static bool s_bg_pause;
+static bool s_back_pending;     // CANCEL pressed; waiting for hold vs short tap
+static bool s_back_held_qs;     // hold already opened the quick switcher
 
 static int64_t now_ms(void)
 {
@@ -192,24 +196,30 @@ static void status_update(void)
     }
     lv_obj_align(s_batt, LV_ALIGN_RIGHT_MID, -6, 0);
 
-    if (s_bg_pause) {
+    // Always-visible Wi-Fi glyph + battery (above). Off / paused read as dim;
+    // enabled states keep their colour so a quick radio toggle is obvious.
+    if (s_bg_pause || !os_wifi_enabled()) {
+        lv_label_set_text(s_wifi, LV_SYMBOL_WIFI);
         lv_obj_set_style_text_color(s_wifi, ui_col(COL_DIM), 0);
         lv_obj_align_to(s_wifi, s_batt, LV_ALIGN_OUT_LEFT_MID, -8, 0);
-        lv_obj_set_hidden(s_mark, true);
-        lv_obj_set_hidden(s_bell, true);
-        return;
+        if (s_bg_pause) {
+            lv_obj_set_hidden(s_mark, true);
+            lv_obj_set_hidden(s_bell, true);
+            return;
+        }
+    } else {
+        uint32_t c = COL_DIM;
+        switch (os_wifi_state()) {
+        case OS_WIFI_CONNECTED:  c = COL_GREEN; break;
+        case OS_WIFI_CONNECTING: c = COL_YELLOW; break;
+        case OS_WIFI_FAILED:     c = COL_ERR; break;
+        case OS_WIFI_SUSPENDED:  c = COL_PINK; break;
+        default: break;
+        }
+        lv_label_set_text(s_wifi, LV_SYMBOL_WIFI);
+        lv_obj_set_style_text_color(s_wifi, ui_col(c), 0);
+        lv_obj_align_to(s_wifi, s_batt, LV_ALIGN_OUT_LEFT_MID, -8, 0);
     }
-
-    uint32_t c = COL_DIM;
-    switch (os_wifi_state()) {
-    case OS_WIFI_CONNECTED:  c = COL_GREEN; break;
-    case OS_WIFI_CONNECTING: c = COL_YELLOW; break;
-    case OS_WIFI_FAILED:     c = COL_ERR; break;
-    case OS_WIFI_SUSPENDED:  c = COL_PINK; break;
-    default: break;
-    }
-    lv_obj_set_style_text_color(s_wifi, ui_col(c), 0);
-    lv_obj_align_to(s_wifi, s_batt, LV_ALIGN_OUT_LEFT_MID, -8, 0);
 
     uint32_t mark_col = COL_GREEN;
     const char *mark = os_service_mark(&mark_col);
@@ -770,7 +780,23 @@ static void handle(const os_event_t *ev, os_key_t *held, int64_t *next_repeat, u
     case EV_BUTTONS: {
         uint32_t down = ev->a & ev->b, up = ~ev->a & ev->b;
         if (*held_bit && !(ev->a & *held_bit)) {
-            take_over_repeat(ev->a & ~down, held, next_repeat, held_bit);
+            // CANCEL released before hold: treat as short tap (star / exit / emu).
+            if (*held == OS_KEY_BACK && s_back_pending && !s_back_held_qs) {
+                uint32_t back_bit = *held_bit;
+                s_back_pending = false;
+                take_over_repeat(ev->a & ~down, held, next_repeat, held_bit);
+                if (s_app->on_button && !s_modal && !s_overlay) {
+                    s_app->on_button(back_bit);
+                } else if (dispatch(OS_KEY_BACK, false)) {
+                    press_to_app(OS_KEY_BACK);
+                }
+            } else {
+                if (*held == OS_KEY_BACK) {
+                    s_back_pending = false;
+                    s_back_held_qs = false;
+                }
+                take_over_repeat(ev->a & ~down, held, next_repeat, held_bit);
+            }
         }
         for (uint32_t bit = 1; up; bit <<= 1) {
             if (up & bit) {
@@ -784,7 +810,19 @@ static void handle(const os_event_t *ev, os_key_t *held, int64_t *next_repeat, u
             }
             down &= ~bit;
             os_key_t k = os_key_from_button(bit);
-            ESP_LOGI(TAG, "button 0x%02lx -> %s", (unsigned long)bit, os_key_name(k));
+            // Debug only: INFO on every edge stalls the USB console and adds
+            // press-to-pixel lag when a host is attached.
+            ESP_LOGD(TAG, "button 0x%02lx -> %s", (unsigned long)bit, os_key_name(k));
+            // Hold-CANCEL quick switcher: defer short BACK until release; open
+            // last-4 overlay once the hold threshold elapses (even in on_button apps).
+            if (k == OS_KEY_BACK && !s_modal && !s_overlay) {
+                s_back_pending = true;
+                s_back_held_qs = false;
+                *held = OS_KEY_BACK;
+                *held_bit = bit;
+                *next_repeat = now_ms() + BACK_HOLD_MS;
+                continue;
+            }
             if (s_app->on_button && k != OS_KEY_HOME && !s_modal && !s_overlay) {
                 s_app->on_button(bit);
                 continue;
@@ -804,7 +842,7 @@ static void handle(const os_event_t *ev, os_key_t *held, int64_t *next_repeat, u
         break;
     }
     case EV_KEY:
-        // The console's keys are taps: a press, then its release.
+        // Console inject is always a tap (no physical hold).
         if (dispatch(ev->a, false)) {
             press_to_app(ev->a);
             release(ev->a);
@@ -845,18 +883,50 @@ static void os_task(void *arg)
         os_event_t ev;
         bool got = xQueueReceive(s_q, &ev, wake > now ? pdMS_TO_TICKS(wake - now) : 0);
 
+        bool ui_dirty = false;
         lvgl_port_lock(0);
         if (got) {
             handle(&ev, &held, &next_repeat, &held_bit);
+            // Most events invalidate widgets; wake LVGL as soon as we drop the
+            // lock so a D-pad edge is not waiting out a full refresh sleep.
+            ui_dirty = true;
         }
         now = now_ms();
         if (held != OS_KEY_NONE && now >= next_repeat) {
             uint32_t pressed = bsp_buttons_get();
             if (pressed & held_bit) {
-                dispatch(held, true);
-                next_repeat = now + REPEAT_RATE_MS;
+                if (held == OS_KEY_BACK && s_back_pending && !s_back_held_qs) {
+                    s_back_held_qs = true;
+                    s_back_pending = false;
+                    held = OS_KEY_NONE;
+                    held_bit = 0;
+                    launcher_quick_switch_open();
+                } else if (held == OS_KEY_BACK && s_back_held_qs) {
+                    // Swallow further CANCEL repeats while the switcher is up.
+                    next_repeat = now + REPEAT_RATE_MS;
+                } else {
+                    dispatch(held, true);
+                    next_repeat = now + REPEAT_RATE_MS;
+                    ui_dirty = true;
+                }
             } else {
-                take_over_repeat(pressed, &held, &next_repeat, &held_bit);
+                if (held == OS_KEY_BACK && s_back_pending && !s_back_held_qs) {
+                    uint32_t back_bit = held_bit;
+                    s_back_pending = false;
+                    held = OS_KEY_NONE;
+                    held_bit = 0;
+                    if (s_app->on_button && !s_modal && !s_overlay) {
+                        s_app->on_button(back_bit);
+                    } else if (dispatch(OS_KEY_BACK, false)) {
+                        press_to_app(OS_KEY_BACK);
+                    }
+                } else {
+                    if (held == OS_KEY_BACK) {
+                        s_back_pending = false;
+                        s_back_held_qs = false;
+                    }
+                    take_over_repeat(pressed, &held, &next_repeat, &held_bit);
+                }
             }
         }
         if (now >= next_tick) {
@@ -872,6 +942,7 @@ static void os_task(void *arg)
             if (s_toast_until && now >= s_toast_until) {
                 lv_obj_set_hidden(s_toast, true);
                 s_toast_until = 0;
+                ui_dirty = true;
             }
         }
         if (now >= next_status) {
@@ -879,9 +950,17 @@ static void os_task(void *arg)
             status_update();
             if (bsp_display_lvgl_paused() && !s_bg_pause) {
                 lv_refr_now(NULL);
+            } else if (!bsp_display_lvgl_paused()) {
+                ui_dirty = true;
             }
         }
         lvgl_port_unlock();
+        // Invalidate callbacks also wake while the lock is held; this covers
+        // the case where LVGL was already past WaitBits and needs another
+        // pass as soon as the OS releases the mutex.
+        if (ui_dirty) {
+            lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        }
     }
 }
 
@@ -903,6 +982,9 @@ void os_invert_apply(void)
     bsp_display_invert(os_setting(OS_SET_LCD_INVERT) != 0);
 }
 
+static lv_obj_t *s_splash_bar;
+static lv_obj_t *s_splash_step;
+
 void os_splash(void)
 {
     os_brightness_apply();
@@ -910,16 +992,59 @@ void os_splash(void)
     lvgl_port_lock(0);
     lv_obj_t *scr = lv_screen_active();
     lv_obj_clean(scr);
+    s_splash_bar = NULL;
+    s_splash_step = NULL;
     lv_obj_set_style_bg_color(scr, ui_col(COL_BG), 0);
     lv_obj_t *logo = lv_image_create(scr);
     lv_image_set_src(logo, &img_logomark_72);
-    lv_obj_align(logo, LV_ALIGN_CENTER, 0, -42);
+    lv_obj_align(logo, LV_ALIGN_CENTER, 0, -48);
     lv_obj_t *name = ui_label(scr, &sol_font_32, COL_TEXT, "Solana OS");
-    lv_obj_align(name, LV_ALIGN_CENTER, 0, 28);
+    lv_obj_align(name, LV_ALIGN_CENTER, 0, 22);
     lv_obj_t *ver = ui_label(scr, &sol_mono_12, COL_DIM, "");
     lv_label_set_text_fmt(ver, "v%s  " LV_SYMBOL_BULLET "  ESP32-C5", esp_app_get_description()->version);
-    lv_obj_align(ver, LV_ALIGN_CENTER, 0, 58);
-    ui_gradient_bar(scr, 60, 208, 200, 4);
+    lv_obj_align(ver, LV_ALIGN_CENTER, 0, 52);
+
+    s_splash_step = ui_label(scr, &sol_mono_12, COL_DIM, "Starting…");
+    lv_obj_set_width(s_splash_step, 240);
+    lv_obj_set_style_text_align(s_splash_step, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_splash_step, LV_ALIGN_CENTER, 0, 78);
+
+    s_splash_bar = lv_bar_create(scr);
+    lv_obj_set_size(s_splash_bar, 200, 8);
+    lv_obj_align(s_splash_bar, LV_ALIGN_CENTER, 0, 100);
+    lv_bar_set_range(s_splash_bar, 0, 100);
+    lv_bar_set_value(s_splash_bar, 4, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_splash_bar, ui_col(COL_PANEL_HI), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_splash_bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_splash_bar, 4, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_splash_bar, ui_col(COL_PURPLE), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(s_splash_bar, lv_color_hex(COL_GREEN), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(s_splash_bar, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s_splash_bar, 4, LV_PART_INDICATOR);
+
+    ui_gradient_bar(scr, 60, 220, 200, 3);
+    lv_refr_now(NULL);
+    lvgl_port_unlock();
+}
+
+void os_splash_progress(int pct, const char *step)
+{
+    if (!s_splash_bar && !s_splash_step) {
+        return;
+    }
+    if (pct < 0) {
+        pct = 0;
+    } else if (pct > 100) {
+        pct = 100;
+    }
+    lvgl_port_lock(0);
+    if (s_splash_step && step) {
+        lv_label_set_text(s_splash_step, step);
+    }
+    if (s_splash_bar) {
+        lv_bar_set_value(s_splash_bar, pct, LV_ANIM_OFF);
+    }
+    lv_refr_now(NULL);
     lvgl_port_unlock();
 }
 
@@ -932,6 +1057,8 @@ void os_start(void)
     lv_display_add_event_cb(lv_display_get_default(), capture_done, LV_EVENT_REFR_READY, NULL);
     lv_obj_t *scr = lv_screen_active();
     lv_obj_clean(scr);
+    s_splash_bar = NULL;
+    s_splash_step = NULL;
     lv_obj_set_style_bg_color(scr, ui_col(COL_BG), 0);
     lv_obj_set_scrollable(scr, false);
     status_create(scr);

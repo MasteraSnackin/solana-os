@@ -17,6 +17,13 @@ static const struct {
     [OS_SET_BRIGHTNESS] = {"bright", OS_BRIGHTNESS_MAX},
     // The key 0.4.1-0.4.2 used, with the same meaning: what a badge saved then holds.
     [OS_SET_LCD_INVERT] = {"lcd_invert", 1},
+    [OS_SET_LAUNCHER_SKIN] = {"launch_skin", 0},   // pocket-battle default; see launcher_prefs.h
+    [OS_SET_LAUNCHER_LAYOUT] = {"launch_view", 0},  // grid default; see launcher_prefs.h
+    [OS_SET_FONT_SCALE] = {"font_scale", 0},
+    // Emulator presets: see apps/emu_perf.h (0 Quality, 1 Balanced, 2 Speed).
+    [OS_SET_EMU_NES] = {"emu_nes", 0},
+    [OS_SET_EMU_SNES] = {"emu_snes", 1},
+    [OS_SET_EMU_GBA] = {"emu_gba", 1},
     [OS_SET_GOSSIP] = {"gossip", 1},
     [OS_SET_LEADER] = {"leader", 0},
 };

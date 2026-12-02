@@ -1,13 +1,17 @@
 #pragma once
 
-// Pure display logic shared by the firmware UI and host-side tests.
+// Pure display / drain logic shared by the firmware UI and host-side tests.
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define SOCIAL_BATTERY_MIN       0
 #define SOCIAL_BATTERY_MAX       100
 #define SOCIAL_BATTERY_STEP      10
 #define SOCIAL_BATTERY_DEFAULT   60
+
+// Auto-drain drops one step every SOCIAL_BATTERY_DRAIN_MS while enabled.
+#define SOCIAL_BATTERY_DRAIN_MS  (5 * 60 * 1000)
 
 static inline int social_battery_clamp(int level)
 {
@@ -82,4 +86,50 @@ static inline int social_battery_position(int level, int left, int right)
         return left;
     }
     return left + (right - left) * level / SOCIAL_BATTERY_MAX;
+}
+
+// How many of `led_count` WS2812 LEDs should be lit for this level.
+static inline int social_battery_leds_lit(int level, int led_count)
+{
+    if (led_count <= 0) {
+        return 0;
+    }
+    level = social_battery_clamp(level);
+    return (level * led_count + SOCIAL_BATTERY_MAX / 2) / SOCIAL_BATTERY_MAX;
+}
+
+// True when LED `index` (0 .. led_count-1) should be on for `level`.
+static inline bool social_battery_led_on(int level, int index, int led_count)
+{
+    if (index < 0 || index >= led_count) {
+        return false;
+    }
+    return index < social_battery_leds_lit(level, led_count);
+}
+
+// Red→amber→green colour for LED `index` along the strip (matches the meter).
+static inline uint32_t social_battery_led_color(int index, int led_count)
+{
+    if (led_count <= 0) {
+        return social_battery_color(0);
+    }
+    if (index < 0) {
+        index = 0;
+    }
+    if (index >= led_count) {
+        index = led_count - 1;
+    }
+    int level = ((index + 1) * SOCIAL_BATTERY_MAX + led_count / 2) / led_count;
+    return social_battery_color(level);
+}
+
+// One auto-drain step: drop by SOCIAL_BATTERY_STEP, never below 0.
+static inline int social_battery_drain_once(int level)
+{
+    return social_battery_snap(level - SOCIAL_BATTERY_STEP);
+}
+
+static inline const char *social_battery_autodrain_label(bool on)
+{
+    return on ? "AUTO-DRAIN  ON" : "AUTO-DRAIN  OFF";
 }
