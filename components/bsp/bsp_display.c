@@ -196,6 +196,11 @@ lv_display_t *bsp_display_start(void)
 
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     port_cfg.task_stack = 8192;     // deep object trees (the Guide's pack reveal) left ~600 B of 7 KB
+    // Finer LVGL timebase (default 5 ms) so animations and the refresh timer
+    // land closer to CONFIG_LV_DEF_REFR_PERIOD. Cap idle sleep so a missed
+    // invalidate wake cannot sit for the default 500 ms (D-pad feels dead).
+    port_cfg.timer_period_ms = 2;
+    port_cfg.task_max_sleep_ms = 40;
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
     lvgl_port_display_cfg_t disp_cfg = {

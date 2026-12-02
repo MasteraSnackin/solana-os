@@ -28,7 +28,7 @@
 static const char *TAG = "os";
 
 #define REPEAT_DELAY_MS     400
-#define REPEAT_RATE_MS      90
+#define REPEAT_RATE_MS      70      // held d-pad / list scroll (was 90)
 #define TOAST_MS            2200
 #define STATUS_EVERY_MS     1000
 #define STATUS_PLAY_MS      5000    // battery only, while a ROM owns the chip
@@ -682,7 +682,9 @@ static void handle(const os_event_t *ev, os_key_t *held, int64_t *next_repeat, u
             }
             down &= ~bit;
             os_key_t k = os_key_from_button(bit);
-            ESP_LOGI(TAG, "button 0x%02lx -> %s", (unsigned long)bit, os_key_name(k));
+            // Debug only: INFO on every edge stalls the USB console and adds
+            // press-to-pixel lag when a host is attached.
+            ESP_LOGD(TAG, "button 0x%02lx -> %s", (unsigned long)bit, os_key_name(k));
             if (s_app->on_button && k != OS_KEY_HOME && !s_modal && !s_overlay) {
                 s_app->on_button(bit);
                 continue;
@@ -737,9 +739,13 @@ static void os_task(void *arg)
         os_event_t ev;
         bool got = xQueueReceive(s_q, &ev, wake > now ? pdMS_TO_TICKS(wake - now) : 0);
 
+        bool ui_dirty = false;
         lvgl_port_lock(0);
         if (got) {
             handle(&ev, &held, &next_repeat, &held_bit);
+            // Most events invalidate widgets; wake LVGL as soon as we drop the
+            // lock so a D-pad edge is not waiting out a full refresh sleep.
+            ui_dirty = true;
         }
         now = now_ms();
         if (held != OS_KEY_NONE && now >= next_repeat) {
@@ -747,6 +753,7 @@ static void os_task(void *arg)
             if (pressed & held_bit) {
                 dispatch(held, true);
                 next_repeat = now + REPEAT_RATE_MS;
+                ui_dirty = true;
             } else {
                 take_over_repeat(pressed, &held, &next_repeat, &held_bit);
             }
@@ -764,6 +771,7 @@ static void os_task(void *arg)
             if (s_toast_until && now >= s_toast_until) {
                 lv_obj_set_hidden(s_toast, true);
                 s_toast_until = 0;
+                ui_dirty = true;
             }
         }
         if (now >= next_status) {
@@ -774,9 +782,17 @@ static void os_task(void *arg)
             // the next unpaused refresh shows them.
             if (bsp_display_lvgl_paused() && !s_bg_pause) {
                 lv_refr_now(NULL);
+            } else if (!bsp_display_lvgl_paused()) {
+                ui_dirty = true;
             }
         }
         lvgl_port_unlock();
+        // Invalidate callbacks also wake while the lock is held; this covers
+        // the case where LVGL was already past WaitBits and needs another
+        // pass as soon as the OS releases the mutex.
+        if (ui_dirty) {
+            lvgl_port_task_wake(LVGL_PORT_EVENT_DISPLAY, NULL);
+        }
     }
 }
 
