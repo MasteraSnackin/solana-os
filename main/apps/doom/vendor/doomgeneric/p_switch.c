@@ -34,6 +34,7 @@
 // State.
 #include "doomstat.h"
 #include "r_state.h"
+#include "esp_attr.h"
 
 
 //
@@ -90,7 +91,7 @@ switchlist_t alphSwitchList[] =
     {"\0",		"\0",		0}
 };
 
-int		switchlist[MAXSWITCHES * 2];
+EXT_RAM_BSS_ATTR int		switchlist[MAXSWITCHES * 2];
 int		numswitches;
 button_t        buttonlist[MAXBUTTONS];
 

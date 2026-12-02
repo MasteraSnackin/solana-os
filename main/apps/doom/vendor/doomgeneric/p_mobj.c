@@ -32,6 +32,7 @@
 #include "s_sound.h"
 
 #include "doomstat.h"
+#include "esp_attr.h"
 
 
 void G_PlayerReborn (int player);
@@ -563,8 +564,8 @@ P_SpawnMobj
 //
 // P_RemoveMobj
 //
-mapthing_t	itemrespawnque[ITEMQUESIZE];
-int		itemrespawntime[ITEMQUESIZE];
+EXT_RAM_BSS_ATTR mapthing_t	itemrespawnque[ITEMQUESIZE];
+EXT_RAM_BSS_ATTR int		itemrespawntime[ITEMQUESIZE];
 int		iquehead;
 int		iquetail;
 

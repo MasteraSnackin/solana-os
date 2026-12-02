@@ -31,6 +31,7 @@
 #include "m_misc.h"
 #include "w_wad.h"
 #include "z_zone.h"
+#include "esp_attr.h"
 
 static const iwad_t iwads[] =
 {
@@ -58,7 +59,7 @@ static const iwad_t iwads[] =
 #define MAX_IWAD_DIRS 128
 
 static doom_boolean iwad_dirs_built = false;
-static char *iwad_dirs[MAX_IWAD_DIRS];
+static EXT_RAM_BSS_ATTR char *iwad_dirs[MAX_IWAD_DIRS];
 static int num_iwad_dirs = 0;
 
 static void AddIWADDir(char *dir)

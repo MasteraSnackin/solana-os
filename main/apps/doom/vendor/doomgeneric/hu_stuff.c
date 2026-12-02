@@ -40,6 +40,7 @@
 // Data.
 #include "dstrings.h"
 #include "sounds.h"
+#include "esp_attr.h"
 
 //
 // Locally used constants, shortcuts.
@@ -91,13 +92,13 @@ doom_boolean			chat_on;
 static hu_itext_t	w_chat;
 static doom_boolean		always_off = false;
 static char		chat_dest[MAXPLAYERS];
-static hu_itext_t w_inputbuffer[MAXPLAYERS];
+static EXT_RAM_BSS_ATTR hu_itext_t w_inputbuffer[MAXPLAYERS];
 
 static doom_boolean		message_on;
 doom_boolean			message_dontfuckwithme;
 static doom_boolean		message_nottobefuckedwith;
 
-static hu_stext_t	w_message;
+static EXT_RAM_BSS_ATTR hu_stext_t	w_message;
 static int		message_counter;
 
 extern int		showMessages;

@@ -28,6 +28,13 @@
 #include "nes6502.h"
 #include "dis6502.h"
 
+/* Avoid esp_attr.h here: it pulls stdlib after nofrendo's free() macros. */
+#ifdef ESP_PLATFORM
+#define NES_EXT_BSS __attribute__((section(".ext_ram.bss")))
+#else
+#define NES_EXT_BSS
+#endif
+
 //#define  NES6502_DISASM
 
 #ifdef __GNUC__
@@ -1135,7 +1142,7 @@ static nes6502_context cpu;
 static int remaining_cycles = 0; /* so we can release timeslice */
 /* memory region pointers */
 static uint8 *ram = NULL, *stack = NULL;
-static uint8 null_page[NES6502_BANKSIZE];
+static NES_EXT_BSS uint8 null_page[NES6502_BANKSIZE];
 
 
 /*

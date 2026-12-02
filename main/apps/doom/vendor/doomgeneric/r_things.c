@@ -88,7 +88,7 @@ EXT_RAM_BSS_ATTR short	screenheightarray[SCREENWIDTH];
 spritedef_t*	sprites;
 int		numsprites;
 
-spriteframe_t	sprtemp[29];
+EXT_RAM_BSS_ATTR spriteframe_t	sprtemp[29];
 int		maxframe;
 char*		spritename;
 

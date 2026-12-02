@@ -77,6 +77,7 @@ static const char *TAG = "gbemu";
 #define CHORD_MS        250
 #define ROMS_DIR        BSP_SD_MOUNT "/roms"
 #define TASK_PRIO       4   /* same as blit; OS is prio 5 so HOME preempts */
+#define TASK_STACK      8192  /* words; stack in PSRAM like GBA/SNES */
 #define BLIT_TASK_STACK 3072
 #define BLIT_TASK_PRIO  4
 #define GB_BLIT_BUFS    3
@@ -636,7 +637,7 @@ out:
     if (s_back_to_list) {
         os_post(back_to_list, NULL);
     }
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 static bool is_rom(const char *name)
@@ -686,6 +687,8 @@ static void show_picker(void)
     s_list = NULL;
     s_msg = s_hint = NULL;
     s_rom_count = 0;
+    /* Park Wi-Fi/BLE/mesh before the SD ROM scan so DMA buffers fit under keep-all DRAM pressure. */
+    os_background_pause();
 
     bsp_sd_info_t in;
     bsp_sd_get_info(&in);
@@ -752,8 +755,15 @@ static void start(const char *path)
     s_emu = e;
     s_quit = false;
     s_back_to_list = false;
+    /* Park radios before the emu task exists so a PSRAM-backed stack create
+     * still succeeds under keep-all DRAM pressure (same pattern as GBA/SNES). */
+    os_background_pause();
     s_done = xSemaphoreCreateBinary();
-    if (!s_done || xTaskCreate(emu_task, "gbemu", 6144, NULL, TASK_PRIO, &s_task) != pdPASS) {
+    if (!s_done || xTaskCreateWithCaps(emu_task, "gbemu", TASK_STACK, NULL, TASK_PRIO, &s_task,
+                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        ESP_LOGE(TAG, "xTaskCreate gbemu failed (done %p SRAM %u largest %u)",
+                 (void *)s_done, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         os_toast("Can't start the emulator task");
         if (s_done) {
             vSemaphoreDelete(s_done);
@@ -762,6 +772,7 @@ static void start(const char *path)
         free_emu(e);
         s_emu = NULL;
         s_task = NULL;
+        os_background_unpause();
         play_video(false);
         lv_obj_clean(s_root);
         show_picker();

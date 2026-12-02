@@ -71,6 +71,7 @@
 
 
 #include "g_game.h"
+#include "esp_attr.h"
 
 
 #define SAVEGAMESIZE	0x2c000
@@ -118,7 +119,7 @@ doom_boolean         viewactive;
 int             deathmatch;           	// only if started as net death 
 doom_boolean         netgame;                // only true if packets are broadcast 
 doom_boolean         playeringame[MAXPLAYERS]; 
-player_t        players[MAXPLAYERS]; 
+EXT_RAM_BSS_ATTR player_t        players[MAXPLAYERS]; 
 
 doom_boolean         turbodetected[MAXPLAYERS];
  
@@ -147,7 +148,7 @@ int             testcontrols_mousespeed;
  
 wbstartstruct_t wminfo;               	// parms for world map / intermission 
  
-byte		consistancy[MAXPLAYERS][BACKUPTICS]; 
+EXT_RAM_BSS_ATTR byte		consistancy[MAXPLAYERS][BACKUPTICS]; 
  
 #define MAXPLMOVE		(forwardmove[1]) 
  
@@ -195,7 +196,7 @@ static const struct
 #define NUMKEYS		256 
 #define MAX_JOY_BUTTONS 20
 
-static doom_boolean  gamekeydown[NUMKEYS]; 
+static EXT_RAM_BSS_ATTR doom_boolean  gamekeydown[NUMKEYS]; 
 static int      turnheld;		// for accelerative turning 
  
 static doom_boolean  mousearray[MAX_MOUSE_BUTTONS + 1];
