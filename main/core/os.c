@@ -21,6 +21,7 @@
 #include "os_mesh.h"
 #include "os_wifi.h"
 #include "os_settings.h"
+#include "launcher_prefs.h"
 #include "ui.h"
 #include "game/game.h"
 #include "lua/lua_host.h"
@@ -32,6 +33,7 @@ static const char *TAG = "os";
 #define TOAST_MS            2200
 #define STATUS_EVERY_MS     1000
 #define STATUS_PLAY_MS      5000    // battery only, while a ROM owns the chip
+#define BACK_HOLD_MS        REPEAT_DELAY_MS   // hold-CANCEL → quick switcher
 
 typedef enum { EV_BUTTONS, EV_KEY, EV_LAUNCH, EV_SHOT, EV_CALL } ev_kind_t;
 typedef struct {
@@ -50,6 +52,8 @@ static int64_t s_toast_until;
 static void (*s_usb_cb)(void);          // os_on_usb_power: waiting for USB power
 static bool s_usb;                      // the last battery reading said USB (or no sense)
 static bool s_bg_pause;
+static bool s_back_pending;     // CANCEL pressed; waiting for hold vs short tap
+static bool s_back_held_qs;     // hold already opened the quick switcher
 
 static int64_t now_ms(void)
 {
@@ -678,7 +682,23 @@ static void handle(const os_event_t *ev, os_key_t *held, int64_t *next_repeat, u
     case EV_BUTTONS: {
         uint32_t down = ev->a & ev->b;
         if (*held_bit && !(ev->a & *held_bit)) {
-            take_over_repeat(ev->a & ~down, held, next_repeat, held_bit);
+            // CANCEL released before hold: treat as short tap (star / exit / emu).
+            if (*held == OS_KEY_BACK && s_back_pending && !s_back_held_qs) {
+                uint32_t back_bit = *held_bit;
+                s_back_pending = false;
+                take_over_repeat(ev->a & ~down, held, next_repeat, held_bit);
+                if (s_app->on_button && !s_modal && !s_overlay) {
+                    s_app->on_button(back_bit);
+                } else {
+                    dispatch(OS_KEY_BACK, false);
+                }
+            } else {
+                if (*held == OS_KEY_BACK) {
+                    s_back_pending = false;
+                    s_back_held_qs = false;
+                }
+                take_over_repeat(ev->a & ~down, held, next_repeat, held_bit);
+            }
         }
         for (uint32_t bit = 1; down; bit <<= 1) {
             if (!(down & bit)) {
@@ -687,6 +707,16 @@ static void handle(const os_event_t *ev, os_key_t *held, int64_t *next_repeat, u
             down &= ~bit;
             os_key_t k = os_key_from_button(bit);
             ESP_LOGI(TAG, "button 0x%02lx -> %s", (unsigned long)bit, os_key_name(k));
+            // Hold-CANCEL quick switcher: defer short BACK until release; open
+            // last-4 overlay once the hold threshold elapses (even in on_button apps).
+            if (k == OS_KEY_BACK && !s_modal && !s_overlay) {
+                s_back_pending = true;
+                s_back_held_qs = false;
+                *held = OS_KEY_BACK;
+                *held_bit = bit;
+                *next_repeat = now_ms() + BACK_HOLD_MS;
+                continue;
+            }
             if (s_app->on_button && k != OS_KEY_HOME && !s_modal && !s_overlay) {
                 s_app->on_button(bit);
                 continue;
@@ -704,6 +734,7 @@ static void handle(const os_event_t *ev, os_key_t *held, int64_t *next_repeat, u
         break;
     }
     case EV_KEY:
+        // Console inject is always a tap (no physical hold).
         dispatch(ev->a, false);
         break;
     case EV_LAUNCH:
@@ -749,10 +780,37 @@ static void os_task(void *arg)
         if (held != OS_KEY_NONE && now >= next_repeat) {
             uint32_t pressed = bsp_buttons_get();
             if (pressed & held_bit) {
-                dispatch(held, true);
-                next_repeat = now + REPEAT_RATE_MS;
+                if (held == OS_KEY_BACK && s_back_pending && !s_back_held_qs) {
+                    s_back_held_qs = true;
+                    s_back_pending = false;
+                    held = OS_KEY_NONE;
+                    held_bit = 0;
+                    launcher_quick_switch_open();
+                } else if (held == OS_KEY_BACK && s_back_held_qs) {
+                    // Swallow further CANCEL repeats while the switcher is up.
+                    next_repeat = now + REPEAT_RATE_MS;
+                } else {
+                    dispatch(held, true);
+                    next_repeat = now + REPEAT_RATE_MS;
+                }
             } else {
-                take_over_repeat(pressed, &held, &next_repeat, &held_bit);
+                if (held == OS_KEY_BACK && s_back_pending && !s_back_held_qs) {
+                    uint32_t back_bit = held_bit;
+                    s_back_pending = false;
+                    held = OS_KEY_NONE;
+                    held_bit = 0;
+                    if (s_app->on_button && !s_modal && !s_overlay) {
+                        s_app->on_button(back_bit);
+                    } else {
+                        dispatch(OS_KEY_BACK, false);
+                    }
+                } else {
+                    if (held == OS_KEY_BACK) {
+                        s_back_pending = false;
+                        s_back_held_qs = false;
+                    }
+                    take_over_repeat(pressed, &held, &next_repeat, &held_bit);
+                }
             }
         }
         if (now >= next_tick) {

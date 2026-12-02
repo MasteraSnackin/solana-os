@@ -16,7 +16,7 @@
 #include "core/os_settings.h"
 #include "core/ui.h"
 
-enum { ROW_THEME, ROW_SKIN, ROW_BRIGHTNESS, ROW_INVERT, ROW_UPDATE, ROW_CALIB, ROW_RESET, ROW_COUNT };
+enum { ROW_THEME, ROW_SKIN, ROW_LAYOUT, ROW_BRIGHTNESS, ROW_INVERT, ROW_UPDATE, ROW_CALIB, ROW_RESET, ROW_COUNT };
 
 static ui_list_t *s_list;
 
@@ -33,12 +33,28 @@ static void row(int i, ui_row_t *r, void *ctx)
         break;
     }
     case ROW_SKIN: {
-        bool scott = os_setting(OS_SET_LAUNCHER_SKIN) == OS_LAUNCHER_SKIN_SCOTT;
+        int skin = os_setting(OS_SET_LAUNCHER_SKIN);
         strlcpy(r->title, "Launcher skin", sizeof(r->title));
-        strlcpy(r->sub, scott ? "Scott vs World comic fight roster"
-                              : "Pocket-battle bright tiles",
+        if (skin == OS_LAUNCHER_SKIN_SCOTT) {
+            strlcpy(r->sub, "Scott vs World comic fight roster", sizeof(r->sub));
+            strlcpy(r->right, "Scott", sizeof(r->right));
+        } else if (skin == OS_LAUNCHER_SKIN_NIGHT) {
+            strlcpy(r->sub, "Dark night stage — dim panels, cyan focus", sizeof(r->sub));
+            strlcpy(r->right, "Night", sizeof(r->right));
+        } else {
+            strlcpy(r->sub, "Pocket-battle bright tiles", sizeof(r->sub));
+            strlcpy(r->right, "Pocket", sizeof(r->right));
+        }
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_LAYOUT: {
+        bool list = os_setting(OS_SET_LAUNCHER_LAYOUT) == OS_LAUNCHER_LAYOUT_LIST;
+        strlcpy(r->title, "Launcher view", sizeof(r->title));
+        strlcpy(r->sub, list ? "Single-column list with big focus mark"
+                             : "Paged 3×2 icon grid",
                 sizeof(r->sub));
-        strlcpy(r->right, scott ? "Scott" : "Pocket", sizeof(r->right));
+        strlcpy(r->right, list ? "List" : "Grid", sizeof(r->right));
         r->right_color = COL_TEXT;
         break;
     }
@@ -156,7 +172,7 @@ static bool on_key(os_key_t k, bool repeat)
     }
     bool change = k == OS_KEY_SELECT
                || ((k == OS_KEY_LEFT || k == OS_KEY_RIGHT)
-                   && (i == ROW_THEME || i == ROW_SKIN || i == ROW_INVERT));
+                   && (i == ROW_THEME || i == ROW_SKIN || i == ROW_LAYOUT || i == ROW_INVERT));
     if (!change || repeat) {
         return k != OS_KEY_BACK;
     }
@@ -167,12 +183,24 @@ static bool on_key(os_key_t k, bool repeat)
         break;
     case ROW_SKIN: {
         int cur = os_setting(OS_SET_LAUNCHER_SKIN);
-        int next = (cur == OS_LAUNCHER_SKIN_SCOTT) ? OS_LAUNCHER_SKIN_POCKET
-                                                   : OS_LAUNCHER_SKIN_SCOTT;
+        int next = (cur == OS_LAUNCHER_SKIN_POCKET) ? OS_LAUNCHER_SKIN_SCOTT
+                 : (cur == OS_LAUNCHER_SKIN_SCOTT)  ? OS_LAUNCHER_SKIN_NIGHT
+                                                   : OS_LAUNCHER_SKIN_POCKET;
         os_setting_set(OS_SET_LAUNCHER_SKIN, next);
         ui_list_refresh(s_list);
         os_toast(next == OS_LAUNCHER_SKIN_SCOTT ? "Scott skin — open home"
+               : next == OS_LAUNCHER_SKIN_NIGHT ? "Night skin — open home"
                                                 : "Pocket skin — open home");
+        break;
+    }
+    case ROW_LAYOUT: {
+        int cur = os_setting(OS_SET_LAUNCHER_LAYOUT);
+        int next = (cur == OS_LAUNCHER_LAYOUT_LIST) ? OS_LAUNCHER_LAYOUT_GRID
+                                                    : OS_LAUNCHER_LAYOUT_LIST;
+        os_setting_set(OS_SET_LAUNCHER_LAYOUT, next);
+        ui_list_refresh(s_list);
+        os_toast(next == OS_LAUNCHER_LAYOUT_LIST ? "List view — open home"
+                                                 : "Grid view — open home");
         break;
     }
     case ROW_INVERT:
