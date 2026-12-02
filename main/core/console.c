@@ -173,6 +173,37 @@ static int cmd_cat(int argc, char **argv)
     return 0;
 }
 
+static int cmd_rm(int argc, char **argv)
+{
+    if (argc != 2) {
+        printf("usage: rm <file|dir on the card, e.g. amiga/foo.fig>\n");
+        return 1;
+    }
+    const char *rel = argv[1][0] == '/' ? argv[1] + 1 : argv[1];
+    if (!rel[0] || strstr(rel, "..")) {
+        printf("rm: bad path\n");
+        return 1;
+    }
+    char path[160];
+    snprintf(path, sizeof(path), "%s/%s", BSP_SD_MOUNT, rel);
+    struct stat st = {0};
+    if (stat(path, &st) != 0) {
+        printf("rm: cannot remove %s\n", rel);
+        return 1;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        if (rmdir(path) != 0) {
+            printf("rm: cannot remove dir %s (not empty?)\n", rel);
+            return 1;
+        }
+    } else if (unlink(path) != 0) {
+        printf("rm: cannot remove %s\n", rel);
+        return 1;
+    }
+    printf("rm: removed %s\n", rel);
+    return 0;
+}
+
 static int cmd_rgb(int argc, char **argv)
 {
     if (argc != 5) {
@@ -401,6 +432,7 @@ static void start_now(void)
         { .command = "sd", .help = "sd [info|mount|unmount|format yes|test]", .func = cmd_sd },
         { .command = "ls", .help = "ls [dir] - list files on the SD card", .func = cmd_ls },
         { .command = "cat", .help = "cat <file> - print a text file from the SD card", .func = cmd_cat },
+        { .command = "rm", .help = "rm <file> - delete a file on the SD card", .func = cmd_rm },
         { .command = "rgb", .help = "rgb <index|all> <r> <g> <b>", .func = cmd_rgb },
         { .command = "apps", .help = "List installed apps", .func = cmd_apps },
         { .command = "open", .help = "open <app id|home> - launch an app", .func = cmd_open },
