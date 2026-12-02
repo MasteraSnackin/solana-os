@@ -15,6 +15,8 @@
 #include "core/theme_battle.h"
 #include "core/ui.h"
 
+#include "../wear_idle/wear_idle.h"
+
 #define CONTENT_H       (OS_ROOT_H - UI_HINT_H)
 #define QR_BOX          148
 #define QR_SIZE         132
@@ -179,9 +181,10 @@ static void led_paint_name(void)
             if (level > 32) {
                 level = 32;
             }
-            uint8_t r = ((LED_INK >> 16) & 0xFF) * level * OS_LED_MAX / (32 * 255);
-            uint8_t g = ((LED_INK >> 8) & 0xFF) * level * OS_LED_MAX / (32 * 255);
-            uint8_t b = (LED_INK & 0xFF) * level * OS_LED_MAX / (32 * 255);
+            int led_max = wear_idle_led_max();
+            uint8_t r = ((LED_INK >> 16) & 0xFF) * level * led_max / (32 * 255);
+            uint8_t g = ((LED_INK >> 8) & 0xFF) * level * led_max / (32 * 255);
+            uint8_t b = (LED_INK & 0xFF) * level * led_max / (32 * 255);
             bsp_rgb_set(i, r, g, b);
         } else {
             bsp_rgb_set(i, 0, 0, 0);
@@ -401,6 +404,7 @@ static void on_enter(lv_obj_t *root)
     s_led_tick = 0;
     s_led_on = false;
     load_settings();
+    wear_idle_enter();
     battle_paint_stage(root);
     s_hint = ui_hint(root, "");
     build();
@@ -413,6 +417,7 @@ static void leave(void)
         s_kb = NULL;
     }
     led_clear();
+    wear_idle_leave();
     s_root = s_view = s_hint = NULL;
     s_name_lbl = s_title_lbl = s_field_hint = s_font_lbl = NULL;
 }
@@ -422,15 +427,21 @@ static void on_tick(void)
     if (s_kb) {
         return;
     }
+    if (wear_idle_on_tick()) {
+        led_paint_name();
+        return;
+    }
     if (ui_light() != s_light) {
         build();
     }
+    /* Keep the marquee crawling while asleep — just at the LED cap. */
     led_tick();
 }
 
 static bool on_key(os_key_t k, bool repeat)
 {
     if (s_kb) {
+        (void)wear_idle_on_key();  /* typing / kb keys count as activity */
         switch (ui_kb_key(s_kb, k, repeat)) {
         case UI_KB_DONE: {
             const char *t = ui_kb_text(s_kb);
@@ -453,6 +464,12 @@ static bool on_key(os_key_t k, bool repeat)
         default:
             return true;
         }
+    }
+
+    if (wear_idle_on_key()) {
+        led_paint_name();
+        os_toast("Awake");
+        return true;
     }
 
     if (k == OS_KEY_UP || k == OS_KEY_DOWN) {

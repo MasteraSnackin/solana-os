@@ -14,6 +14,7 @@
 #include "core/ui.h"
 
 #include "../social_battery/social_battery_logic.h"
+#include "../wear_idle/wear_idle.h"
 #include "wear_mode_logic.h"
 
 #define CONTENT_H           (OS_ROOT_H - UI_HINT_H)
@@ -146,9 +147,10 @@ static void led_paint_page(void)
     uint32_t ink = (s_page == WEAR_PAGE_NAMEPLATE)
                        ? LED_NAME_INK
                        : social_battery_color(s_level);
-    uint8_t r = (uint8_t)(((ink >> 16) & 0xFF) * OS_LED_MAX / 255);
-    uint8_t g = (uint8_t)(((ink >> 8) & 0xFF) * OS_LED_MAX / 255);
-    uint8_t b = (uint8_t)((ink & 0xFF) * OS_LED_MAX / 255);
+    int led_max = wear_idle_led_max();
+    uint8_t r = (uint8_t)(((ink >> 16) & 0xFF) * led_max / 255);
+    uint8_t g = (uint8_t)(((ink >> 8) & 0xFF) * led_max / 255);
+    uint8_t b = (uint8_t)((ink & 0xFF) * led_max / 255);
     bsp_rgb_fill(r, g, b);
     bsp_rgb_show();
     s_led_on = true;
@@ -160,6 +162,11 @@ static void update_status(void)
         return;
     }
     const char *page = (s_page == WEAR_PAGE_NAMEPLATE) ? "Nameplate" : "Social";
+    if (wear_idle_asleep()) {
+        lv_label_set_text_fmt(s_status, "WEAR  ·  %s  ·  sleep  ·  any key wakes",
+                              page);
+        return;
+    }
     if (s_paused) {
         lv_label_set_text_fmt(s_status, "WEAR  ·  %s  ·  paused  ·  %ds",
                               page, s_interval_s);
@@ -354,6 +361,7 @@ static void on_enter(lv_obj_t *root)
     s_paused = false;
     s_led_on = false;
     load_interval();
+    wear_idle_enter();
     battle_paint_stage(root);
     s_hint = battle_hint(root, "");
     build();
@@ -362,6 +370,7 @@ static void on_enter(lv_obj_t *root)
 static void leave(void)
 {
     led_clear();
+    wear_idle_leave();
     s_root = s_view = s_hint = NULL;
     s_name_lbl = s_title_lbl = NULL;
     s_mood = s_percent = s_bolt = s_status = NULL;
@@ -372,9 +381,16 @@ static void leave(void)
 
 static void on_tick(void)
 {
+    if (wear_idle_on_tick()) {
+        led_paint_page();
+        update_status();
+        update_hint();
+        return;
+    }
+    // Pause page flips while asleep — backlight/LEDs already dimmed.
     if (wear_timer_tick(&s_elapsed,
                         wear_ticks_for_interval(s_interval_s, OS_TICK_MS),
-                        s_paused)) {
+                        s_paused || wear_idle_asleep())) {
         show_page(wear_next_page(s_page));
         return;
     }
@@ -383,6 +399,13 @@ static void on_tick(void)
 
 static bool on_key(os_key_t key, bool repeat)
 {
+    if (wear_idle_on_key()) {
+        led_paint_page();
+        update_status();
+        update_hint();
+        os_toast("Awake");
+        return true;
+    }
     if (key == OS_KEY_LEFT && !repeat) {
         show_page(wear_prev_page(s_page));
         return true;
