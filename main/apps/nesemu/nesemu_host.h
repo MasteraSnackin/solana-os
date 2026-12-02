@@ -44,6 +44,23 @@ static inline bool nes_core_save_dirty(void)
     return false;
 }
 
+static inline void nes_core_state_set_slot(int slot)
+{
+    (void)slot;
+}
+
+static inline bool nes_core_state_save(const char *path)
+{
+    (void)path;
+    return false;
+}
+
+static inline bool nes_core_state_load(const char *path)
+{
+    (void)path;
+    return false;
+}
+
 static inline const char *nes_core_title(void)
 {
     return "";
@@ -63,6 +80,9 @@ void nes_core_halt(void);
 int nes_core_frame(uint32_t joy, const uint16_t **fb);
 void nes_core_save(const char *sav_path, bool force);
 bool nes_core_save_dirty(void);
+void nes_core_state_set_slot(int slot);
+bool nes_core_state_save(const char *path);
+bool nes_core_state_load(const char *path);
 const char *nes_core_title(void);
 int nes_core_frameskip(void);
 

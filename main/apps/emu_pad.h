@@ -31,7 +31,10 @@ typedef struct {
     bool dpad_select;
     bool face_start;
     bool exit_chord;
-    bool save_chord;
+    bool save_chord;      // SELECT+A → save state
+    bool load_chord;      // SELECT+B → load state
+    bool slot_dec_chord;  // START+LEFT → previous slot
+    bool slot_inc_chord;  // START+RIGHT → next slot
     bool l, r;
     int64_t ud_since, lr_since;
     bool start_latched, select_latched;
@@ -78,7 +81,10 @@ static inline void emu_pad_sample(emu_pad_t *p)
     p->dpad_select = p->select_latched;
     p->face_start = p->a && p->b;
     p->exit_chord = p->a && p->dpad_start;
-    p->save_chord = p->a && p->dpad_select;
+    p->save_chord = p->a && p->dpad_select && !p->b;
+    p->load_chord = p->b && p->dpad_select && !p->a;
+    p->slot_dec_chord = p->dpad_start && p->left && !p->right && !p->a && !p->b;
+    p->slot_inc_chord = p->dpad_start && p->right && !p->left && !p->a && !p->b;
     p->l = p->dpad_select && p->up && !p->down;
     p->r = p->dpad_select && p->down && !p->up;
 }
@@ -88,7 +94,8 @@ static inline uint32_t emu_pad_joy(const emu_pad_t *p)
     uint32_t held = os_pad_injected();
     int64_t now = esp_timer_get_time();
 
-    if (p->exit_chord || p->save_chord) {
+    if (p->exit_chord || p->save_chord || p->load_chord ||
+            p->slot_dec_chord || p->slot_inc_chord) {
         return held;
     }
 

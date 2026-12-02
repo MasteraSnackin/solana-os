@@ -20,6 +20,7 @@
 #include <nes/input.h>
 #include <nes/rom.h>
 #include <nes/ppu.h>
+#include <nes/state.h>
 
 static const char *TAG = "nesemu";
 
@@ -256,6 +257,50 @@ void nes_core_save(const char *sav_path, bool force)
 bool nes_core_save_dirty(void)
 {
     return s_booted && s_save_dirty;
+}
+
+void nes_core_state_set_slot(int slot)
+{
+    (void)slot; /* Slot is encoded in the .ssN path passed to save/load. */
+}
+
+bool nes_core_state_save(const char *path)
+{
+    if (!s_booted || !s_nes || !path || !path[0]) {
+        return false;
+    }
+    int rc = state_save(path);
+    if (rc == 0) {
+        size_t n = sram_len();
+        if (s_sram_snap && n && s_nes->cart && s_nes->cart->prg_ram) {
+            memcpy(s_sram_snap, s_nes->cart->prg_ram, n);
+        }
+        s_save_dirty = false;
+        ESP_LOGI(TAG, "state saved %s", path);
+        return true;
+    }
+    ESP_LOGW(TAG, "state save failed (%d) %s", rc, path);
+    return false;
+}
+
+bool nes_core_state_load(const char *path)
+{
+    if (!s_booted || !s_nes || !path || !path[0]) {
+        return false;
+    }
+    int rc = state_load(path);
+    if (rc == 0) {
+        size_t n = sram_len();
+        if (s_sram_snap && n && s_nes->cart && s_nes->cart->prg_ram) {
+            memcpy(s_sram_snap, s_nes->cart->prg_ram, n);
+        }
+        s_save_dirty = false;
+        s_skip_i = 0;
+        ESP_LOGI(TAG, "state loaded %s", path);
+        return true;
+    }
+    ESP_LOGW(TAG, "state load failed (%d) %s", rc, path);
+    return false;
 }
 
 const char *nes_core_title(void)
