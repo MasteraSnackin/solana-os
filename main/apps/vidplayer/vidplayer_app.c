@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -46,7 +47,7 @@ typedef struct {
 
 static lv_obj_t *s_root, *s_hint, *s_msg;
 static ui_list_t *s_list;
-static clip_t s_clips[MAX_CLIPS];
+static EXT_RAM_BSS_ATTR clip_t s_clips[MAX_CLIPS];
 static int s_nclips;
 
 static TaskHandle_t s_task;

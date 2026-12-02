@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 #include "nvs.h"
 #include "cJSON.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "bsp.h"
 #include "core/os.h"
@@ -52,8 +53,8 @@ typedef struct {
 static lv_obj_t *s_root, *s_status, *s_scroll, *s_body, *s_offline, *s_hint;
 static ui_kb_t *s_kb;
 static bool s_busy;
-static char s_log[LOG_MAX];
-static turn_t s_turns[TURN_MAX];
+static EXT_RAM_BSS_ATTR char s_log[LOG_MAX];
+static EXT_RAM_BSS_ATTR turn_t s_turns[TURN_MAX];
 static int s_n_turns;
 
 static char s_url[URL_MAX];

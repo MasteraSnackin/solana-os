@@ -38,6 +38,12 @@
 #include <nes_pal.h>
 #include <nesinput.h>
 
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#define NES_EXT_BSS EXT_RAM_BSS_ATTR
+#else
+#define NES_EXT_BSS
+#endif
 
 /* PPU access */
 #define  PPU_MEM(x)           ppu.page[(x) >> 10][(x)]
@@ -52,8 +58,8 @@
 /* Full BG color */
 #define  FULLBG               (ppu.palette[0] | BG_TRANS)
 
-/* the NES PPU */
-static ppu_t ppu;
+/* the NES PPU — PSRAM on badge so boot keeps SRAM for Wi-Fi */
+static NES_EXT_BSS ppu_t ppu;
 
 
 void ppu_displaysprites(bool display)

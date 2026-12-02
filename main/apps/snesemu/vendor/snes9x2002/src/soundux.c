@@ -55,6 +55,7 @@
 #include "memmap.h"
 #include "cpuexec.h"
 #include "asmmemfuncs.h"
+#include "snes_esp.h"
 
 #define CLIP16(v) \
 (v) = (((v) <= -32768) ? -32768 : (((v) >= 32767) ? 32767 : (v)))
@@ -69,7 +70,7 @@ if ((v) > 32767) \
 #define CLIP24(v) \
 (v) = (((v) <= -8388608) ? -8388608 : (((v) >= 8388607) ? 8388607 : (v)))
 
-static int wave[SOUND_BUFFER_SIZE];
+static SNES_EXT_BSS int wave[SOUND_BUFFER_SIZE];
 
 //extern int Echo [24000];
 extern int MixBuffer [SOUND_BUFFER_SIZE];

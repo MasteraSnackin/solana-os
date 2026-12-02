@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
@@ -43,7 +44,7 @@ static ui_list_t *s_list;
 static view_t s_view;
 
 static char s_cwd[PATH_MAX_LEN];
-static entry_t s_ents[MAX_ENTRIES];
+static EXT_RAM_BSS_ATTR entry_t s_ents[MAX_ENTRIES];
 static int s_nents;
 
 static char *s_text;
