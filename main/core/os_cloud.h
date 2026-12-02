@@ -78,3 +78,7 @@ void os_cloud_note_packs(int packs);        // e.g. after opening or buying a pa
 // Factory reset (docs/HHGTS.md): if online, POST /api/device/reset; then wipe
 // /sdcard/hh, erase NVS and reboot. Runs on the cloud task; returns at once.
 void os_cloud_factory_reset(void);
+
+// Park the cloud task while a heavy native app plays.
+void os_cloud_pause(void);
+void os_cloud_unpause(void);

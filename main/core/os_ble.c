@@ -2153,3 +2153,14 @@ void os_ble_init(void)
     os_cmd_register("ble", "ble [status|on|off|cycle|adv|scan|serve|set|notify|connect|read|write|sub|drop] - Bluetooth LE",
                     cmd_ble);
 }
+
+void os_ble_pause(void)
+{
+    void *ctx;
+    lock();
+    ctx = s_owner;
+    unlock();
+    if (ctx) {
+        os_ble_stop(ctx);
+    }
+}

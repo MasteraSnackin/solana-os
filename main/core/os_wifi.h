@@ -68,3 +68,8 @@ void os_wifi_set_park_channel(int channel);
 
 void os_wifi_suspend(void);
 void os_wifi_resume(void);
+
+// Stop the Wi-Fi driver (radio off). Nested calls are no-ops.
+void os_wifi_pause(void);
+void os_wifi_unpause(void);
+bool os_wifi_paused(void);

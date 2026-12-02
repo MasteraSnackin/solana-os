@@ -79,6 +79,10 @@ void lua_host_mail_service(const char *app, uint32_t id);
 // (os_service_set_provider). Call before os_service_boot().
 void lua_host_init(void);
 
+// Soft-park Lua while a heavy native app plays (nested no-ops).
+void lua_host_pause(void);
+void lua_host_unpause(void);
+
 // ---------------------------------------------------------------------------
 // Background services (2.3.0, docs/LUA_API.md "service", lua_svc.c): an app
 // with the `background` permission leaves service.lua (a C app: a second

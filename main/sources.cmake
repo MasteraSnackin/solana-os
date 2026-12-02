@@ -97,7 +97,13 @@ set(SOLANA_OS_SRCS
     game/game.c game/xdex.c game/trade.c game/quests.c game/beacon.c
     apps/registry.c
     apps/wifi/wifi_app.c
+    apps/scanner/scanner_app.c
+    apps/wifispeed/wifispeed_app.c
+    apps/paint/paint_app.c
     apps/badge/badge_app.c
+    apps/ledbadge/ledbadge_app.c
+    apps/social_battery/social_battery_app.c
+    apps/tgclient/tgclient_app.c
     apps/guide/guide_app.c apps/xdex/xdex_app.c apps/trade/trade_app.c apps/quests/quests_app.c
     apps/beacon/beacon_app.c
     apps/espnow/espnow_app.c
@@ -105,8 +111,36 @@ set(SOLANA_OS_SRCS
     apps/settings/settings_app.c
     apps/update/update_app.c
     apps/about/about_app.c
+    apps/contact/contact_app.c
+    apps/nameplate/nameplate_app.c
+    apps/hermes/hermes_app.c
+    apps/weather/weather_app.c
+    apps/filebrowser/filebrowser_app.c
     apps/store/store_app.c
     apps/apps/apps_app.c
+    apps/timer/timer_app.c
+    apps/calc/calc_app.c
+    apps/level/level_app.c
+    apps/snake/snake_app.c
+    apps/tetris/tetris_app.c
+    apps/dino/dino_app.c
+    apps/gbemu/gbemu_app.c
+    apps/gbemu/walnut_cgb_cpu.c
+    apps/gbaemu/gbaemu_app.c
+    apps/snesemu/snesemu_app.c
+    apps/nesemu/nesemu_app.c
+    apps/vidplayer/vidplayer_app.c
+    apps/vidplayer/vidplayer_jpeg.c
+    apps/vidplayer/vendor/tjpgd/tjpgd.c
+    apps/breakout/breakout_app.c
+    apps/pong/pong_app.c
+    apps/browser/browser_app.c
+    apps/gutenberg/gutenberg_app.c
+    apps/ebook/ebook_app.c
+    apps/ebook/ebook_zip.c
+    apps/doom/doom_app.c
+    apps/dopewars/dopewars_app.c
+    apps/memory/memory_app.c
     lua/lua_host.c lua/lua_ui.c lua/lua_sys.c lua/lua_net.c lua/lua_json.c lua/lua_pkg.c lua/lua_cmd.c
     lua/lua_fs.c
     lua/lua_files.c lua/lua_install.c lua/lua_code.c lua/lua_ws.c lua/lua_img.c lua/lua_png.c lua/lua_gif.c lua/lua_meet.c

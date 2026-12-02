@@ -21,6 +21,7 @@
 static const char *TAG = "game";
 
 static esp_timer_handle_t s_tick_timer, s_led_timer;
+static bool s_play_pause;
 static volatile bool s_tick_queued;
 static char s_id[OS_MESH_ID_LEN + 1];
 static bool s_claimed;
@@ -461,4 +462,26 @@ void game_led_flash(uint32_t rgb)
 void game_led_sweep(void)
 {
     led_start(true, 0, SWEEP_FRAMES);
+}
+
+void game_pause(void)
+{
+    if (s_play_pause) {
+        return;
+    }
+    s_play_pause = true;
+    if (s_tick_timer) {
+        esp_timer_stop(s_tick_timer);
+    }
+}
+
+void game_unpause(void)
+{
+    if (!s_play_pause) {
+        return;
+    }
+    s_play_pause = false;
+    if (s_tick_timer) {
+        esp_timer_start_periodic(s_tick_timer, GAME_TICK_MS * 1000);
+    }
 }

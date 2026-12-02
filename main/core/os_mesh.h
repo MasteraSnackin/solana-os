@@ -225,3 +225,7 @@ void os_mesh_set_bridged(const os_mesh_bridged_t *list, int n);
 // A message the server carried from bridged badge `from`: checked and
 // delivered on the mesh task like radio input. Any task; json is copied.
 void os_mesh_bridge_rx(os_mesh_type_t type, const char *from, const char *json);
+
+// Park the mesh task while a heavy native app plays (nested no-ops).
+void os_mesh_pause(void);
+void os_mesh_unpause(void);

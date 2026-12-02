@@ -91,6 +91,13 @@ void bsp_display_frame_end(void);
 // app stopped drawing them). Hold the LVGL lock.
 const uint16_t *bsp_display_frame_last(int *x, int *y, int *w, int *h);
 
+// Keep-all emulator direct blit (gbemu/gba/snes/nes/doom): RGB565 native-endian
+// stretch to the panel, bypassing LVGL. Holds the shared SPI bus.
+esp_err_t bsp_lcd_blit_rgb565(int x, int y, int w, int h, const uint16_t *src, int stride);
+// Pause LVGL's refresh timer while an emulator owns the panel.
+void bsp_display_pause_lvgl(bool pause);
+bool bsp_display_lvgl_paused(void);
+
 // ---- Buttons ----
 #define BSP_BTN_PB(n)   (1u << ((n) - 1))   // n = 1..6
 #define BSP_BTN_BOOT    (1u << 6)

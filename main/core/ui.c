@@ -345,6 +345,7 @@ struct ui_kb {
     const char *map[KB_ROWS * (KB_COLS + 1) + KB_FN_COUNT + 1];
     int mode, row, col;
     size_t max_len;
+    bool secret;
     char buf[KB_MAX + 1];
 };
 
@@ -373,7 +374,18 @@ static void kb_render(ui_kb_t *kb)
 {
     int id = kb->row == KB_FN_ROW ? KB_ROWS * KB_COLS + kb->col : kb->row * KB_COLS + kb->col;
     lv_buttonmatrix_set_selected_button(kb->btnm, id);
-    lv_label_set_text_fmt(kb->text, "%s_", kb->buf);
+    if (kb->secret) {
+        size_t n = strlen(kb->buf);
+        char mask[KB_MAX + 2];
+        for (size_t i = 0; i < n && i < KB_MAX; i++) {
+            mask[i] = '*';
+        }
+        mask[n] = '_';
+        mask[n + 1] = 0;
+        lv_label_set_text(kb->text, mask);
+    } else {
+        lv_label_set_text_fmt(kb->text, "%s_", kb->buf);
+    }
 }
 
 static void kb_deleted(lv_event_t *e)
@@ -429,6 +441,28 @@ ui_kb_t *ui_kb_create(lv_obj_t *parent, const char *title, size_t max_len)
     (void)hint;
     kb_render(kb);
     return kb;
+}
+
+void ui_kb_set_secret(ui_kb_t *kb, bool secret)
+{
+    if (!kb) {
+        return;
+    }
+    kb->secret = secret;
+    kb_render(kb);
+}
+
+void ui_kb_set_text(ui_kb_t *kb, const char *text)
+{
+    if (!kb) {
+        return;
+    }
+    if (!text) {
+        kb->buf[0] = 0;
+    } else {
+        strlcpy(kb->buf, text, kb->max_len + 1);
+    }
+    kb_render(kb);
 }
 
 static void kb_type(ui_kb_t *kb, char c)

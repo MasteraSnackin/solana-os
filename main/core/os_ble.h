@@ -196,6 +196,9 @@ esp_err_t os_ble_subscribe(void *ctx, const os_ble_uuid_t *service, const os_ble
 // Ends the link, whichever side opened it: OS_BLE_EV_CLOSE "closed" follows.
 void os_ble_disconnect(void *ctx);
 
+// Stop whatever BLE session is active (keep-all radio park).
+void os_ble_pause(void);
+
 // --- events -------------------------------------------------------------------
 
 // The next event for ctx, oldest first; false: none waiting. The taker frees
