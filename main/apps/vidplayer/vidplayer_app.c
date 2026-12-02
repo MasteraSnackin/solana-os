@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -28,7 +29,7 @@ static const char *TAG = "vidplayer";
 
 #define VIDEOS_DIR      BSP_SD_MOUNT "/videos"
 #define MAX_CLIPS       48
-#define PATH_MAX_LEN    200
+#define PATH_MAX_LEN  256
 #define FRAME_MAX       (48 * 1024)     // one JPEG frame
 #define PANEL_W         BOARD_LCD_H_RES
 #define PANEL_H         BOARD_LCD_V_RES
@@ -46,7 +47,7 @@ typedef struct {
 
 static lv_obj_t *s_root, *s_hint, *s_msg;
 static ui_list_t *s_list;
-static clip_t s_clips[MAX_CLIPS];
+static EXT_RAM_BSS_ATTR clip_t s_clips[MAX_CLIPS];
 static int s_nclips;
 
 static TaskHandle_t s_task;
@@ -398,8 +399,8 @@ static void play_task(void *arg)
             if (s_quit) {
                 break;
             }
-            char path[PATH_MAX_LEN];
-            snprintf(path, sizeof(path), "%s/%s", s_play_path, names[i]);
+            char path[512];
+            snprintf(path, sizeof(path), "%.200s/%.200s", s_play_path, names[i]);
             FILE *f = fopen(path, "rb");
             size_t n = 0;
             if (f) {
