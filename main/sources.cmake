@@ -41,6 +41,7 @@ set(SOLANA_OS_SRCS
     apps/badge/badge_app.c
     apps/ledbadge/ledbadge_app.c
     apps/social_battery/social_battery_app.c
+    apps/wear_idle/wear_idle.c
     apps/wear_mode/wear_mode_app.c
     apps/tgclient/tgclient_app.c
     apps/guide/guide_app.c

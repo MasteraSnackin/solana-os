@@ -1,9 +1,11 @@
 // Social Battery: a wearable status badge with a horizontal, bolt-shaped
 // level control. LEFT/RIGHT adjusts in 10% steps and the choice persists.
+// Shares wear-idle sleep (dim backlight) with Wear Mode / Nameplate.
 
 #include "nvs.h"
 #include "core/os.h"
 #include "core/ui.h"
+#include "../wear_idle/wear_idle.h"
 #include "social_battery_logic.h"
 
 #define NVS_NS              "socialbattery"
@@ -109,6 +111,7 @@ static void build_track(lv_obj_t *root)
 static void enter(lv_obj_t *root)
 {
     load_level();
+    wear_idle_enter();
 
     lv_obj_t *title = ui_label(root, &sol_mono_12, COL_DIM, "SOCIAL BATTERY");
     lv_obj_set_width(title, OS_ROOT_W);
@@ -140,14 +143,24 @@ static void enter(lv_obj_t *root)
 static void leave(void)
 {
     save_level();
+    wear_idle_leave();
     s_mood = s_percent = s_bolt = NULL;
     for (int i = 0; i < SEGMENTS; i++) {
         s_track[i] = NULL;
     }
 }
 
+static void on_tick(void)
+{
+    (void)wear_idle_on_tick();
+}
+
 static bool on_key(os_key_t key, bool repeat)
 {
+    if (wear_idle_on_key()) {
+        os_toast("Awake");
+        return true;
+    }
     if (key == OS_KEY_LEFT) {
         set_level(s_level - SOCIAL_BATTERY_STEP);
         return true;
@@ -173,4 +186,5 @@ const os_app_t app_social_battery = {
     .on_enter = enter,
     .on_exit = leave,
     .on_key = on_key,
+    .on_tick = on_tick,
 };
