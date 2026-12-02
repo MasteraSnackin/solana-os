@@ -46,6 +46,7 @@
 
 // Data.
 #include "sounds.h"
+#include "esp_attr.h"
 
 
 //
@@ -126,7 +127,7 @@ animdef_t		animdefs[] =
     {-1,        "",             "",             0},
 };
 
-anim_t		anims[MAXANIMS];
+EXT_RAM_BSS_ATTR anim_t		anims[MAXANIMS];
 anim_t*		lastanim;
 
 

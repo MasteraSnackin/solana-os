@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 // Emacs style mode select   -*- C++ -*- 
 //-----------------------------------------------------------------------------
 //
@@ -80,11 +81,11 @@ int usemouse = 0;
 #ifdef CMAP256
 
 doom_boolean palette_changed;
-struct color colors[256];
+EXT_RAM_BSS_ATTR struct color colors[256];
 
 #else  // CMAP256
 
-static struct color colors[256];
+static EXT_RAM_BSS_ATTR struct color colors[256];
 
 
 #endif  // CMAP256
@@ -129,7 +130,7 @@ typedef struct
 } col_t;
 
 // Palette converted to RGB565 (used by the Solana DG_DrawFrame hot path).
-uint16_t doom_rgb565_palette[256];
+EXT_RAM_BSS_ATTR uint16_t doom_rgb565_palette[256];
 static uint16_t *const rgb565_palette = doom_rgb565_palette;
 
 void cmap_to_rgb565(uint16_t * out, uint8_t * in, int in_pixels)

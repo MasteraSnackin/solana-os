@@ -572,6 +572,8 @@ static void show_picker(void)
     s_list = NULL;
     s_msg = s_hint = NULL;
     s_rom_count = 0;
+    /* Park Wi-Fi/BLE/mesh before the SD ROM scan so DMA buffers fit under keep-all DRAM pressure. */
+    os_background_pause();
 
     bsp_sd_info_t in;
     bsp_sd_get_info(&in);

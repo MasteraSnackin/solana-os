@@ -16,6 +16,7 @@
 #include "nvs.h"
 #include "cJSON.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "bsp.h"
 #include "core/os.h"
 #include "core/os_cmd.h"
@@ -64,7 +65,7 @@ static ui_kb_t *s_kb;
 static bool s_busy;
 static job_t s_job;
 static wiz_t s_wiz;
-static char s_log[LOG_MAX];
+static EXT_RAM_BSS_ATTR char s_log[LOG_MAX];
 static int s_poll_ticks;
 
 static char s_api[API_MAX];
