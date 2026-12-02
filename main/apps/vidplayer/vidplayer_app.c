@@ -1,6 +1,11 @@
 // Silent MJPEG player: list .mjpeg/.mjpg (and JPEG-sequence folders) under
 // /sdcard/videos, decode baseline JPEG frames with TJpgDec, blit to the
 // ILI9341 via bsp_lcd_blit_rgb565. No audio. Target ~8–12 fps at 320×240.
+//
+// SPI hitching: LCD and microSD share SPI2. A prio-4 blit task DMA-transfers
+// one RGB565 buffer while the play task prefetches the next JPEG (SPI free)
+// then decodes into the other buffer during the blit DMA wait — same pattern
+// as gbaemu/gbemu double-buffering.
 
 #include <ctype.h>
 #include <dirent.h>
@@ -17,6 +22,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#ifndef SOLANA_OS_EMULATOR
+#include "freertos/idf_additions.h"
+#endif
 
 #include "bsp.h"
 #include "core/os.h"
@@ -32,10 +40,13 @@ static const char *TAG = "vidplayer";
 #define FRAME_MAX       (48 * 1024)     // one JPEG frame
 #define PANEL_W         BOARD_LCD_H_RES
 #define PANEL_H         BOARD_LCD_V_RES
+#define FB_BYTES        ((size_t)PANEL_W * (size_t)PANEL_H * sizeof(uint16_t))
 #define TARGET_FPS      10
 #define FRAME_US        (1000000 / TARGET_FPS)
 #define TASK_PRIO       3
 #define TASK_STACK      (12 * 1024)
+#define BLIT_TASK_STACK 3072
+#define BLIT_TASK_PRIO  4               // above play task; blocks on SPI DMA
 
 typedef enum { CLIP_MJPEG = 0, CLIP_SEQ } clip_kind_t;
 
@@ -57,8 +68,21 @@ static volatile bool s_back_to_list;
 static char s_play_path[PATH_MAX_LEN];
 static clip_kind_t s_play_kind;
 
-static uint16_t *s_fb;
-static uint8_t *s_jpg;
+// Double RGB565 + double JPEG: decode into one while SPI DMA sends the other.
+static uint16_t *s_fb[2];
+static uint8_t *s_jpg[2];
+static bool s_async_blit;
+
+#ifndef SOLANA_OS_EMULATOR
+static TaskHandle_t s_blit_task;
+static SemaphoreHandle_t s_blit_kick;
+static SemaphoreHandle_t s_blit_done;   // given when blit task exits
+static SemaphoreHandle_t s_blit_idle;   // given when a frame SPI transfer finishes
+static portMUX_TYPE s_blit_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile int s_blit_pending = -1;
+static volatile int s_blit_sending = -1;
+static volatile bool s_blit_quit;
+#endif
 
 static void show_picker(void);
 static void play_video(bool on);
@@ -215,8 +239,8 @@ static int choose_scale(int w, int h)
     return 3;
 }
 
-// Read next JPEG from an MJPEG FILE* into s_jpg; returns length or 0 at EOF/err.
-static size_t read_mjpeg_frame(FILE *f)
+// Read next JPEG from an MJPEG FILE* into jpg[]; returns length or 0 at EOF/err.
+static size_t read_mjpeg_frame(FILE *f, uint8_t *jpg)
 {
     // Find SOI (FF D8)
     int b0 = -1;
@@ -231,15 +255,15 @@ static size_t read_mjpeg_frame(FILE *f)
         b0 = b;
     }
     size_t n = 0;
-    s_jpg[n++] = 0xFF;
-    s_jpg[n++] = 0xD8;
+    jpg[n++] = 0xFF;
+    jpg[n++] = 0xD8;
     int prev = 0xD8;
     while (n < FRAME_MAX) {
         int b = fgetc(f);
         if (b == EOF) {
             return 0;
         }
-        s_jpg[n++] = (uint8_t)b;
+        jpg[n++] = (uint8_t)b;
         if (prev == 0xFF && b == 0xD9) {
             return n;
         }
@@ -298,20 +322,160 @@ static void free_seq(char **names, int n)
     free(names);
 }
 
-static bool decode_blit(const uint8_t *jpg, size_t len)
+static bool decode_frame(const uint8_t *jpg, size_t len, uint16_t *fb)
 {
-    // Peek SOF dimensions without a full decode: try scale 0 info; on failure bail.
     vidplayer_jpeg_info_t info;
     if (!vidplayer_jpeg_info(jpg, len, 0, &info)) {
         return false;
     }
     int scale = choose_scale((int)info.width, (int)info.height);
-    // Re-decode at chosen scale (second jd_prepare — frames are small).
-    if (!vidplayer_jpeg_decode(jpg, len, scale, s_fb, PANEL_W, PANEL_H, PANEL_W, true, &info)) {
+    return vidplayer_jpeg_decode(jpg, len, scale, fb, PANEL_W, PANEL_H, PANEL_W, true, &info);
+}
+
+#ifndef SOLANA_OS_EMULATOR
+static void blit_task(void *arg)
+{
+    (void)arg;
+    while (!s_blit_quit) {
+        if (xSemaphoreTake(s_blit_kick, pdMS_TO_TICKS(100)) != pdTRUE) {
+            continue;
+        }
+        for (;;) {
+            portENTER_CRITICAL(&s_blit_mux);
+            int i = s_blit_pending;
+            if (i < 0) {
+                portEXIT_CRITICAL(&s_blit_mux);
+                break;
+            }
+            s_blit_pending = -1;
+            s_blit_sending = i;
+            portEXIT_CRITICAL(&s_blit_mux);
+            (void)bsp_lcd_blit_rgb565(0, 0, PANEL_W, PANEL_H, s_fb[i], PANEL_W);
+            portENTER_CRITICAL(&s_blit_mux);
+            s_blit_sending = -1;
+            portEXIT_CRITICAL(&s_blit_mux);
+            if (s_blit_idle) {
+                xSemaphoreGive(s_blit_idle);
+            }
+        }
+    }
+    if (s_blit_done) {
+        xSemaphoreGive(s_blit_done);
+    }
+    vTaskDelete(NULL);
+}
+
+static void blit_stop(void)
+{
+    if (s_blit_task) {
+        s_blit_quit = true;
+        if (s_blit_kick) {
+            xSemaphoreGive(s_blit_kick);
+        }
+        if (s_blit_done) {
+            (void)xSemaphoreTake(s_blit_done, pdMS_TO_TICKS(2000));
+        }
+        s_blit_task = NULL;
+    }
+    if (s_blit_kick) {
+        vSemaphoreDelete(s_blit_kick);
+        s_blit_kick = NULL;
+    }
+    if (s_blit_done) {
+        vSemaphoreDelete(s_blit_done);
+        s_blit_done = NULL;
+    }
+    if (s_blit_idle) {
+        vSemaphoreDelete(s_blit_idle);
+        s_blit_idle = NULL;
+    }
+    s_blit_pending = s_blit_sending = -1;
+    s_async_blit = false;
+}
+
+static bool blit_start(void)
+{
+    if (!s_fb[0] || !s_fb[1] || !s_jpg[0] || !s_jpg[1]) {
+        s_async_blit = false;
         return false;
     }
-    return bsp_lcd_blit_rgb565(0, 0, PANEL_W, PANEL_H, s_fb, PANEL_W) == ESP_OK;
+    blit_stop();
+    s_blit_kick = xSemaphoreCreateBinary();
+    s_blit_done = xSemaphoreCreateBinary();
+    s_blit_idle = xSemaphoreCreateBinary();
+    s_blit_quit = false;
+    s_blit_pending = s_blit_sending = -1;
+    if (!s_blit_kick || !s_blit_done || !s_blit_idle ||
+        xTaskCreate(blit_task, "vidblit", BLIT_TASK_STACK, NULL, BLIT_TASK_PRIO,
+                    &s_blit_task) != pdPASS) {
+        ESP_LOGW(TAG, "async blit unavailable; falling back to sync SPI");
+        blit_stop();
+        return false;
+    }
+    s_async_blit = true;
+    ESP_LOGI(TAG, "DMA double-buffer blit %dx%d (%u B x2 RGB + %u B x2 JPEG)",
+             PANEL_W, PANEL_H, (unsigned)FB_BYTES, (unsigned)FRAME_MAX);
+    return true;
 }
+
+// Block until buffer i is not queued/sending so decode can reuse it.
+static void wait_fb_free(int i)
+{
+    if (!s_async_blit) {
+        return;
+    }
+    for (;;) {
+        portENTER_CRITICAL(&s_blit_mux);
+        bool busy = (s_blit_sending == i || s_blit_pending == i);
+        portEXIT_CRITICAL(&s_blit_mux);
+        if (!busy) {
+            return;
+        }
+        if (s_blit_idle) {
+            (void)xSemaphoreTake(s_blit_idle, pdMS_TO_TICKS(5));
+        } else {
+            taskYIELD();
+        }
+    }
+}
+
+static bool present(int fb_i)
+{
+    if (!s_fb[fb_i]) {
+        return false;
+    }
+    if (!s_async_blit) {
+        return bsp_lcd_blit_rgb565(0, 0, PANEL_W, PANEL_H, s_fb[fb_i], PANEL_W) == ESP_OK;
+    }
+    // Do not overwrite a still-queued index (would drop a video frame).
+    for (;;) {
+        portENTER_CRITICAL(&s_blit_mux);
+        bool queued = (s_blit_pending >= 0);
+        portEXIT_CRITICAL(&s_blit_mux);
+        if (!queued) {
+            break;
+        }
+        if (s_blit_idle) {
+            (void)xSemaphoreTake(s_blit_idle, pdMS_TO_TICKS(5));
+        } else {
+            taskYIELD();
+        }
+    }
+    portENTER_CRITICAL(&s_blit_mux);
+    s_blit_pending = fb_i;
+    portEXIT_CRITICAL(&s_blit_mux);
+    xSemaphoreGive(s_blit_kick);
+    return true;
+}
+#else
+static void blit_stop(void) {}
+static bool blit_start(void) { return false; }
+static void wait_fb_free(int i) { (void)i; }
+static bool present(int fb_i)
+{
+    return bsp_lcd_blit_rgb565(0, 0, PANEL_W, PANEL_H, s_fb[fb_i], PANEL_W) == ESP_OK;
+}
+#endif
 
 static void back_to_list(void *arg)
 {
@@ -328,12 +492,48 @@ static void back_to_list(void *arg)
     }
 }
 
+static void pace_frame(int64_t *next, int *late)
+{
+    int64_t now = esp_timer_get_time();
+    *next += FRAME_US;
+    if (*next - now >= 5000) {
+        vTaskDelay(pdMS_TO_TICKS((*next - now) / 1000));
+    } else if (now - *next > 100000) {
+        *next = now;
+        (*late)++;
+    } else {
+        taskYIELD();
+    }
+}
+
+// Read one JPEG-seq frame into jpg[]; returns length or 0.
+static size_t read_seq_frame(const char *dir, const char *name, uint8_t *jpg)
+{
+    char path[PATH_MAX_LEN];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return 0;
+    }
+    size_t n = fread(jpg, 1, FRAME_MAX, f);
+    fclose(f);
+    return n;
+}
+
+// One paced frame per loop. Prefetch the next JPEG while SPI is free, kick
+// DMA blit, then decode the prefetch into the free FB so TJpgDec overlaps the
+// SPI DMA wait on the single ESP32-C5 core.
 static void play_task(void *arg)
 {
     (void)arg;
     int64_t next = esp_timer_get_time();
     int shown = 0, late = 0;
     int64_t stat_t = next;
+    int fb_i = 0;
+    int jpg_i = 0;
+    bool decoded = false;
+
+    (void)blit_start();
 
     if (s_play_kind == CLIP_MJPEG) {
         FILE *f = fopen(s_play_path, "rb");
@@ -341,6 +541,7 @@ static void play_task(void *arg)
             ESP_LOGE(TAG, "open %s", s_play_path);
             goto out;
         }
+        size_t n = read_mjpeg_frame(f, s_jpg[jpg_i]);
         while (!s_quit) {
             while (s_paused && !s_quit) {
                 vTaskDelay(pdMS_TO_TICKS(50));
@@ -349,33 +550,55 @@ static void play_task(void *arg)
             if (s_quit) {
                 break;
             }
-            size_t n = read_mjpeg_frame(f);
             if (!n) {
-                // Loop from start
                 clearerr(f);
                 fseek(f, 0, SEEK_SET);
-                n = read_mjpeg_frame(f);
+                n = read_mjpeg_frame(f, s_jpg[jpg_i]);
+                decoded = false;
                 if (!n) {
                     break;
                 }
             }
-            if (decode_blit(s_jpg, n)) {
+
+            if (!decoded) {
+                wait_fb_free(fb_i);
+                if (!decode_frame(s_jpg[jpg_i], n, s_fb[fb_i])) {
+                    jpg_i = s_jpg[1] ? 1 - jpg_i : 0;
+                    n = read_mjpeg_frame(f, s_jpg[jpg_i]);
+                    continue;
+                }
+            }
+            decoded = false;
+
+            int nj = s_jpg[1] ? 1 - jpg_i : jpg_i;
+            size_t n2 = read_mjpeg_frame(f, s_jpg[nj]);
+            if (!n2) {
+                clearerr(f);
+                fseek(f, 0, SEEK_SET);
+                n2 = read_mjpeg_frame(f, s_jpg[nj]);
+            }
+
+            if (present(fb_i)) {
                 shown++;
             }
-            int64_t now = esp_timer_get_time();
-            next += FRAME_US;
-            if (next - now >= 5000) {
-                vTaskDelay(pdMS_TO_TICKS((next - now) / 1000));
-            } else if (now - next > 100000) {
-                next = now;
-                late++;
-            } else {
-                taskYIELD();
+
+            jpg_i = nj;
+            n = n2;
+            fb_i = s_fb[1] ? 1 - fb_i : 0;
+
+            if (n && s_fb[1] && !s_quit && !s_paused) {
+                wait_fb_free(fb_i);
+                if (decode_frame(s_jpg[jpg_i], n, s_fb[fb_i])) {
+                    decoded = true;
+                }
             }
-            now = esp_timer_get_time();
+
+            pace_frame(&next, &late);
+            int64_t now = esp_timer_get_time();
             if (now - stat_t >= 5000000) {
                 double s = (now - stat_t) / 1e6;
-                ESP_LOGI(TAG, "%.1f fps shown, %d late", shown / s, late);
+                ESP_LOGI(TAG, "%.1f fps shown, %d late%s", shown / s, late,
+                         s_async_blit ? " (dma-dbuf)" : " (sync)");
                 shown = late = 0;
                 stat_t = now;
             }
@@ -390,6 +613,8 @@ static void play_task(void *arg)
             goto out;
         }
         int i = 0;
+        size_t n = read_seq_frame(s_play_path, names[i], s_jpg[jpg_i]);
+        i = (i + 1) % nnames;
         while (!s_quit) {
             while (s_paused && !s_quit) {
                 vTaskDelay(pdMS_TO_TICKS(50));
@@ -398,36 +623,50 @@ static void play_task(void *arg)
             if (s_quit) {
                 break;
             }
-            char path[PATH_MAX_LEN];
-            snprintf(path, sizeof(path), "%s/%s", s_play_path, names[i]);
-            FILE *f = fopen(path, "rb");
-            size_t n = 0;
-            if (f) {
-                n = fread(s_jpg, 1, FRAME_MAX, f);
-                fclose(f);
+            if (n < 4) {
+                n = read_seq_frame(s_play_path, names[i], s_jpg[jpg_i]);
+                i = (i + 1) % nnames;
+                decoded = false;
+                continue;
             }
-            if (n >= 4 && decode_blit(s_jpg, n)) {
+
+            if (!decoded) {
+                wait_fb_free(fb_i);
+                if (!decode_frame(s_jpg[jpg_i], n, s_fb[fb_i])) {
+                    jpg_i = s_jpg[1] ? 1 - jpg_i : 0;
+                    n = read_seq_frame(s_play_path, names[i], s_jpg[jpg_i]);
+                    i = (i + 1) % nnames;
+                    continue;
+                }
+            }
+            decoded = false;
+
+            int nj = s_jpg[1] ? 1 - jpg_i : jpg_i;
+            size_t n2 = read_seq_frame(s_play_path, names[i], s_jpg[nj]);
+            i = (i + 1) % nnames;
+
+            if (present(fb_i)) {
                 shown++;
             }
-            i++;
-            if (i >= nnames) {
-                i = 0;
+
+            jpg_i = nj;
+            n = n2;
+            fb_i = s_fb[1] ? 1 - fb_i : 0;
+
+            if (n >= 4 && s_fb[1] && !s_quit && !s_paused) {
+                wait_fb_free(fb_i);
+                if (decode_frame(s_jpg[jpg_i], n, s_fb[fb_i])) {
+                    decoded = true;
+                }
             }
-            int64_t now = esp_timer_get_time();
-            next += FRAME_US;
-            if (next - now >= 5000) {
-                vTaskDelay(pdMS_TO_TICKS((next - now) / 1000));
-            } else if (now - next > 100000) {
-                next = now;
-                late++;
-            } else {
-                taskYIELD();
-            }
+
+            pace_frame(&next, &late);
         }
         free_seq(names, nnames);
     }
 
 out:
+    blit_stop();
     if (s_done) {
         xSemaphoreGive(s_done);
     }
@@ -439,21 +678,38 @@ out:
 
 static bool alloc_bufs(void)
 {
-    if (!s_fb) {
-        s_fb = heap_caps_malloc((size_t)PANEL_W * PANEL_H * sizeof(uint16_t), os_mem_bulk_caps());
+    unsigned caps = os_mem_bulk_caps();
+    for (int i = 0; i < 2; i++) {
+        if (!s_fb[i]) {
+            s_fb[i] = heap_caps_malloc(FB_BYTES, caps);
+        }
+        if (!s_jpg[i]) {
+            s_jpg[i] = heap_caps_malloc(FRAME_MAX, caps);
+        }
     }
-    if (!s_jpg) {
-        s_jpg = heap_caps_malloc(FRAME_MAX, os_mem_bulk_caps());
+    // Need at least one of each to play; second pair enables DMA overlap.
+    if (!s_fb[0] || !s_jpg[0]) {
+        return false;
     }
-    return s_fb && s_jpg;
+    if (!s_fb[1] || !s_jpg[1]) {
+        ESP_LOGW(TAG, "only one frame buffer; sync blit (PSRAM tight)");
+        free(s_fb[1]);
+        s_fb[1] = NULL;
+        free(s_jpg[1]);
+        s_jpg[1] = NULL;
+    }
+    return true;
 }
 
 static void free_bufs(void)
 {
-    free(s_fb);
-    s_fb = NULL;
-    free(s_jpg);
-    s_jpg = NULL;
+    blit_stop();
+    for (int i = 0; i < 2; i++) {
+        free(s_fb[i]);
+        s_fb[i] = NULL;
+        free(s_jpg[i]);
+        s_jpg[i] = NULL;
+    }
 }
 
 static void start_clip(int idx)
