@@ -13,7 +13,9 @@ static const char *TAG = "bsp_buttons";
 
 #define TCA9534_REG_INPUT   0
 #define TCA9534_REG_CONFIG  3
-#define POLL_MS             50
+// Fallback poll for BOOT and any missed TCA edge. IRQ wakes early on PB1..PB6;
+// keep this near one FreeRTOS tick so a missed edge is not a 50 ms D-pad hitch.
+#define POLL_MS             10
 
 static i2c_master_dev_handle_t s_tca;
 static SemaphoreHandle_t s_irq;
@@ -90,7 +92,8 @@ esp_err_t bsp_buttons_start(bsp_btn_cb_t cb)
     ESP_RETURN_ON_ERROR(gpio_isr_handler_add(BOARD_TCA9534_INT, tca_isr, NULL), TAG, "isr");
 
     s_pressed = read_buttons();
-    xTaskCreate(button_task, "buttons", 2048, NULL, 5, NULL);    // an I2C read and a callback: ~600 B used
+    // Above OS (5) and LVGL (4): edge → queue stays snappy while the UI holds the lock.
+    xTaskCreate(button_task, "buttons", 2048, NULL, 6, NULL);    // an I2C read and a callback: ~600 B used
     return ESP_OK;
 }
 
