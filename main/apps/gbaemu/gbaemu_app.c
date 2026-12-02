@@ -59,6 +59,7 @@
 #include "core/os.h"
 #include "core/ui.h"
 #include "apps/emu_pad.h"
+#include "apps/rom_browser.h"
 #include "gbaemu_host.h"
 
 static const char *TAG = "gbaemu";
@@ -66,7 +67,6 @@ static const char *TAG = "gbaemu";
 #define FRAME_US        16743
 #define SAVE_EVERY_US   (60 * 1000000LL)
 #define SAVE_IDLE_US    (2 * 1000000LL)
-#define MAX_ROMS        32
 #define PATH_MAX_LEN    200
 #define CHORD_MS        250
 #define ROMS_DIR        BSP_SD_MOUNT "/roms"
@@ -99,12 +99,11 @@ static volatile unsigned s_fb_nonblack;
 static volatile bool s_have_picture;
 static int64_t s_exit_since, s_save_since;
 static bool s_save_armed = true;
-static lv_obj_t *s_root, *s_msg, *s_hint;
+static lv_obj_t *s_root, *s_msg, *s_hint, *s_path_lbl;
 static ui_list_t *s_list;
-static EXT_RAM_BSS_ATTR char s_roms[MAX_ROMS][PATH_MAX_LEN];
+static EXT_RAM_BSS_ATTR rom_browser_t s_browser;
 static char s_play_path[PATH_MAX_LEN];
 static char s_sav_path[PATH_MAX_LEN];
-static int s_rom_count;
 static emu_pad_t s_pad;
 
 static void sav_from_rom(char *sav, size_t n, const char *rom)
@@ -362,6 +361,7 @@ static void play_video(bool on)
 }
 
 static void show_picker(void);
+static void picker_forget_ui(void);
 
 static void back_to_list(void *arg)
 {
@@ -383,6 +383,7 @@ static void back_to_list(void *arg)
     play_video(false);
     if (s_root) {
         lv_obj_clean(s_root);
+        picker_forget_ui();
         show_picker();
     }
 }
@@ -482,70 +483,20 @@ static bool is_rom(const char *name)
     return dot && !strcasecmp(dot, ".gba");
 }
 
-static void scan(const char *dir)
-{
-    DIR *d = opendir(dir);
-    if (!d) {
-        return;
-    }
-    struct dirent *de;
-    while ((de = readdir(d)) && s_rom_count < MAX_ROMS) {
-        size_t dl = strlen(dir), nl = strlen(de->d_name);
-        if (is_rom(de->d_name) && dl + 1 + nl < PATH_MAX_LEN) {
-            char *p = s_roms[s_rom_count++];
-            memcpy(p, dir, dl);
-            p[dl] = '/';
-            memcpy(p + dl + 1, de->d_name, nl + 1);
-            ESP_LOGI(TAG, "rom %d %s", s_rom_count - 1, de->d_name);
-        }
-    }
-    closedir(d);
-}
-
 static void rom_row(int i, ui_row_t *row, void *ctx)
 {
     (void)ctx;
-    const char *slash = strrchr(s_roms[i], '/');
-    strlcpy(row->title, slash ? slash + 1 : s_roms[i], sizeof(row->title));
-    strlcpy(row->sub, s_roms[i], sizeof(row->sub));
+    rom_browser_fill_row(&s_browser, i, row);
 }
 
-static void message(const char *text)
-{
-    s_msg = ui_label(s_root, &sol_font_14, COL_TEXT, text);
-    lv_obj_set_width(s_msg, OS_ROOT_W - 32);
-    lv_obj_set_style_text_align(s_msg, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_msg, LV_ALIGN_CENTER, 0, -8);
-}
-
-static void show_picker(void)
+static void picker_forget_ui(void)
 {
     s_list = NULL;
-    s_msg = s_hint = NULL;
-    s_rom_count = 0;
-
-    bsp_sd_info_t in;
-    bsp_sd_get_info(&in);
-    if (in.state != BSP_SD_MOUNTED) {
-        message("No microSD card.\nInsert one with a .gba file in /roms.");
-        return;
-    }
-    scan(ROMS_DIR);
-    if (!s_rom_count) {
-        message("No ROM found.\nCopy a .gba file to /roms on the card.");
-        return;
-    }
-    s_list = ui_list_create(s_root, 0, OS_ROOT_H - UI_HINT_H, rom_row, NULL);
-    ui_list_set_count(s_list, s_rom_count);
-    s_hint = ui_hint(s_root, LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT play   CANCEL exit");
+    s_hint = s_msg = s_path_lbl = NULL;
 }
 
-static void start(const char *path)
+static void clear_picker_ui(void)
 {
-#ifdef SOLANA_OS_EMULATOR
-    os_toast("GBA runs on the badge, not the web emulator");
-    return;
-#else
     if (s_list) {
         ui_list_show(s_list, false);
         s_list = NULL;
@@ -558,6 +509,63 @@ static void start(const char *path)
         lv_obj_delete(s_msg);
         s_msg = NULL;
     }
+    if (s_path_lbl) {
+        lv_obj_delete(s_path_lbl);
+        s_path_lbl = NULL;
+    }
+}
+
+static void message(const char *text)
+{
+    s_msg = ui_label(s_root, &sol_font_14, COL_TEXT, text);
+    lv_obj_set_width(s_msg, OS_ROOT_W - 32);
+    lv_obj_set_style_text_align(s_msg, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_msg, LV_ALIGN_CENTER, 0, -8);
+}
+
+static void show_picker(void)
+{
+    clear_picker_ui();
+
+    bsp_sd_info_t in;
+    bsp_sd_get_info(&in);
+    if (in.state != BSP_SD_MOUNTED) {
+        message("No microSD card.\nInsert one with a .gba file in /roms.");
+        return;
+    }
+    rom_browser_scan(&s_browser);
+    ESP_LOGI(TAG, "picker %d entries in %s", s_browser.count, s_browser.cwd);
+    if (!s_browser.count) {
+        message("No ROM found.\nCopy a .gba file to /roms on the card.");
+        return;
+    }
+
+    s_path_lbl = ui_label(s_root, &sol_mono_12, COL_DIM, "");
+    lv_label_set_text_fmt(s_path_lbl, "roms%s", rom_browser_rel_cwd(&s_browser));
+    lv_obj_set_width(s_path_lbl, OS_ROOT_W - 12);
+    lv_label_set_long_mode(s_path_lbl, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(s_path_lbl, LV_ALIGN_TOP_LEFT, 6, 2);
+
+    const int path_h = 18;
+    s_list = ui_list_create(s_root, path_h, OS_ROOT_H - UI_HINT_H - path_h, rom_row, NULL);
+    ui_list_set_count(s_list, s_browser.count);
+    if (s_browser.focus >= 0) {
+        ui_list_select(s_list, s_browser.focus);
+    }
+    s_hint = ui_hint(s_root,
+                     rom_browser_at_root(&s_browser)
+                         ? LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT play   CANCEL exit"
+                         : LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT open   CANCEL back");
+}
+
+static void start(const char *path)
+{
+#ifdef SOLANA_OS_EMULATOR
+    os_toast("GBA runs on the badge, not the web emulator");
+    return;
+#else
+    clear_picker_ui();
+    rom_browser_remember(&s_browser, path);
     message("Loading…");
     lv_refr_now(NULL);
     play_video(true);
@@ -585,6 +593,7 @@ static void start(const char *path)
         os_background_unpause();
         play_video(false);
         lv_obj_clean(s_root);
+        picker_forget_ui();
         show_picker();
         return;
     }
@@ -599,6 +608,8 @@ static void enter(lv_obj_t *root)
     s_done = NULL;
     s_quit = false;
     s_back_to_list = false;
+    s_path_lbl = NULL;
+    rom_browser_init(&s_browser, ROMS_DIR, "gbaemu", is_rom);
     show_picker();
 }
 
@@ -627,14 +638,32 @@ static bool key(os_key_t k, bool repeat)
     if (s_task) {
         return true;
     }
-    if (s_list && k == OS_KEY_SELECT && !repeat) {
+    if (!s_list) {
+        return false;
+    }
+    if (k == OS_KEY_SELECT && !repeat) {
         int i = ui_list_selected(s_list);
-        if (i >= 0) {
-            start(s_roms[i]);
+        if (i < 0) {
+            return true;
+        }
+        if (rom_browser_enter_dir(&s_browser, i)) {
+            show_picker();
+            return true;
+        }
+        const char *path = rom_browser_rom_path(&s_browser, i);
+        if (path) {
+            start(path);
         }
         return true;
     }
-    return s_list && ui_list_key(s_list, k, repeat);
+    if (k == OS_KEY_BACK && !repeat) {
+        if (rom_browser_up(&s_browser)) {
+            show_picker();
+            return true;
+        }
+        return false;
+    }
+    return ui_list_key(s_list, k, repeat);
 }
 
 const os_app_t app_gbaemu = {
