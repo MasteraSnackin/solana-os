@@ -398,7 +398,7 @@ static void play_task(void *arg)
             if (s_quit) {
                 break;
             }
-            char path[PATH_MAX_LEN];
+            char path[PATH_MAX_LEN * 2];
             snprintf(path, sizeof(path), "%s/%s", s_play_path, names[i]);
             FILE *f = fopen(path, "rb");
             size_t n = 0;

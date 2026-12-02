@@ -181,7 +181,10 @@ static void status_update(void)
     }
     lv_obj_align(s_batt, LV_ALIGN_RIGHT_MID, -6, 0);
 
-    if (s_bg_pause) {
+    // Always-visible Wi-Fi glyph + battery (above). Off / paused read as dim;
+    // enabled states keep their colour so a quick radio toggle is obvious.
+    if (s_bg_pause || !os_wifi_enabled()) {
+        lv_label_set_text(s_wifi, LV_SYMBOL_WIFI);
         lv_obj_set_style_text_color(s_wifi, ui_col(COL_DIM), 0);
         lv_obj_align_to(s_wifi, s_batt, LV_ALIGN_OUT_LEFT_MID, -8, 0);
         return;
@@ -195,6 +198,7 @@ static void status_update(void)
     case OS_WIFI_SUSPENDED:  c = COL_PINK; break;
     default: break;
     }
+    lv_label_set_text(s_wifi, LV_SYMBOL_WIFI);
     lv_obj_set_style_text_color(s_wifi, ui_col(c), 0);
     lv_obj_align_to(s_wifi, s_batt, LV_ALIGN_OUT_LEFT_MID, -8, 0);
 }
