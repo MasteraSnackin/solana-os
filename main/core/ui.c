@@ -82,6 +82,114 @@ lv_obj_t *ui_gradient_bar(lv_obj_t *parent, int x, int y, int w, int h)
     return b;
 }
 
+bool ui_font_large(void)
+{
+    return os_setting(OS_SET_FONT_SCALE) == OS_FONT_LARGE;
+}
+
+const lv_font_t *ui_font_body(void)
+{
+    return ui_font_large() ? &sol_font_20 : &sol_font_14;
+}
+
+const lv_font_t *ui_font_title(void)
+{
+    return ui_font_large() ? &sol_font_32 : &sol_font_20;
+}
+
+const lv_font_t *ui_font_display(void)
+{
+    return &sol_font_32;
+}
+
+const lv_font_t *ui_font_mono(void)
+{
+    return &sol_mono_12;
+}
+
+const lv_font_t *ui_font_wear_name(void)
+{
+    return &sol_font_32;
+}
+
+const lv_font_t *ui_font_wear_title(void)
+{
+    return ui_font_large() ? &sol_font_32 : &sol_font_20;
+}
+
+struct ui_loading {
+    lv_obj_t *box;
+    lv_obj_t *label;
+    lv_obj_t *bar;
+};
+
+ui_loading_t *ui_loading_create(lv_obj_t *parent, const char *text)
+{
+    ui_loading_t *load = lv_malloc_zeroed(sizeof(*load));
+    if (!load) {
+        return NULL;
+    }
+    load->box = lv_obj_create(parent);
+    lv_obj_remove_style_all(load->box);
+    lv_obj_set_size(load->box, OS_ROOT_W - 48, 64);
+    lv_obj_align(load->box, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_scrollable(load->box, false);
+
+    load->label = ui_label(load->box, ui_font_body(), COL_TEXT, text ? text : "Loading…");
+    lv_obj_set_width(load->label, OS_ROOT_W - 56);
+    lv_obj_set_style_text_align(load->label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(load->label, LV_ALIGN_TOP_MID, 0, 0);
+
+    load->bar = lv_bar_create(load->box);
+    lv_obj_set_size(load->bar, OS_ROOT_W - 80, 10);
+    lv_obj_align(load->bar, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_bar_set_range(load->bar, 0, 100);
+    lv_bar_set_value(load->bar, 8, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(load->bar, ui_col(COL_PANEL_HI), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(load->bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(load->bar, 5, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(load->bar, ui_col(COL_PURPLE), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(load->bar, lv_color_hex(COL_GREEN), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(load->bar, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(load->bar, 5, LV_PART_INDICATOR);
+    return load;
+}
+
+void ui_loading_set(ui_loading_t *load, int pct, const char *text)
+{
+    if (!load) {
+        return;
+    }
+    if (text) {
+        lv_label_set_text(load->label, text);
+    }
+    if (pct < 0) {
+        pct = 0;
+    } else if (pct > 100) {
+        pct = 100;
+    }
+    lv_bar_set_value(load->bar, pct, LV_ANIM_OFF);
+}
+
+void ui_loading_delete(ui_loading_t *load)
+{
+    if (!load) {
+        return;
+    }
+    if (load->box) {
+        lv_obj_delete(load->box);
+    }
+    lv_free(load);
+}
+
+void ui_loading_release(ui_loading_t *load)
+{
+    if (!load) {
+        return;
+    }
+    lv_free(load);
+}
+
 lv_obj_t *ui_hint(lv_obj_t *root, const char *text)
 {
     lv_obj_t *bar = lv_obj_create(root);
@@ -93,7 +201,7 @@ lv_obj_t *ui_hint(lv_obj_t *root, const char *text)
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(bar, 1, 0);
     lv_obj_set_style_border_color(bar, ui_col(COL_BORDER), 0);
-    lv_obj_t *l = ui_label(bar, &sol_mono_12, COL_DIM, text);
+    lv_obj_t *l = ui_label(bar, ui_font_mono(), COL_DIM, text);
     lv_obj_align(l, LV_ALIGN_LEFT_MID, 6, 0);
     return l;
 }
@@ -781,12 +889,12 @@ lv_obj_t *ui_offline_create(lv_obj_t *parent, int y, int h, bool need_owner)
     lv_obj_align(o->ring, LV_ALIGN_TOP_MID, 0, top);
     o->icon = ui_label(o->ring, &lv_font_montserrat_20, COL_TEXT, "");
     lv_obj_center(o->icon);
-    o->title = ui_label(p, &sol_font_20, COL_TEXT, "");
+    o->title = ui_label(p, ui_font_title(), COL_TEXT, "");
     lv_obj_set_width(o->title, OS_ROOT_W - 24);
     lv_label_set_long_mode(o->title, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(o->title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(o->title, LV_ALIGN_TOP_MID, 0, top + 56);
-    o->body = ui_label(p, &sol_font_14, COL_DIM, "");
+    o->body = ui_label(p, ui_font_body(), COL_DIM, "");
     lv_obj_set_width(o->body, OS_ROOT_W - 40);
     lv_label_set_long_mode(o->body, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(o->body, LV_TEXT_ALIGN_CENTER, 0);

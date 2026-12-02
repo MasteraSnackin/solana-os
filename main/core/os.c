@@ -798,6 +798,9 @@ void os_invert_apply(void)
     bsp_display_invert(os_setting(OS_SET_LCD_INVERT) != 0);
 }
 
+static lv_obj_t *s_splash_bar;
+static lv_obj_t *s_splash_step;
+
 void os_splash(void)
 {
     os_brightness_apply();
@@ -805,16 +808,59 @@ void os_splash(void)
     lvgl_port_lock(0);
     lv_obj_t *scr = lv_screen_active();
     lv_obj_clean(scr);
+    s_splash_bar = NULL;
+    s_splash_step = NULL;
     lv_obj_set_style_bg_color(scr, ui_col(COL_BG), 0);
     lv_obj_t *logo = lv_image_create(scr);
     lv_image_set_src(logo, &img_logomark_72);
-    lv_obj_align(logo, LV_ALIGN_CENTER, 0, -42);
+    lv_obj_align(logo, LV_ALIGN_CENTER, 0, -48);
     lv_obj_t *name = ui_label(scr, &sol_font_32, COL_TEXT, "Solana OS");
-    lv_obj_align(name, LV_ALIGN_CENTER, 0, 28);
+    lv_obj_align(name, LV_ALIGN_CENTER, 0, 22);
     lv_obj_t *ver = ui_label(scr, &sol_mono_12, COL_DIM, "");
     lv_label_set_text_fmt(ver, "v%s  " LV_SYMBOL_BULLET "  ESP32-C5", esp_app_get_description()->version);
-    lv_obj_align(ver, LV_ALIGN_CENTER, 0, 58);
-    ui_gradient_bar(scr, 60, 208, 200, 4);
+    lv_obj_align(ver, LV_ALIGN_CENTER, 0, 52);
+
+    s_splash_step = ui_label(scr, &sol_mono_12, COL_DIM, "Starting…");
+    lv_obj_set_width(s_splash_step, 240);
+    lv_obj_set_style_text_align(s_splash_step, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_splash_step, LV_ALIGN_CENTER, 0, 78);
+
+    s_splash_bar = lv_bar_create(scr);
+    lv_obj_set_size(s_splash_bar, 200, 8);
+    lv_obj_align(s_splash_bar, LV_ALIGN_CENTER, 0, 100);
+    lv_bar_set_range(s_splash_bar, 0, 100);
+    lv_bar_set_value(s_splash_bar, 4, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_splash_bar, ui_col(COL_PANEL_HI), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_splash_bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_splash_bar, 4, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_splash_bar, ui_col(COL_PURPLE), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(s_splash_bar, lv_color_hex(COL_GREEN), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(s_splash_bar, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s_splash_bar, 4, LV_PART_INDICATOR);
+
+    ui_gradient_bar(scr, 60, 220, 200, 3);
+    lv_refr_now(NULL);
+    lvgl_port_unlock();
+}
+
+void os_splash_progress(int pct, const char *step)
+{
+    if (!s_splash_bar && !s_splash_step) {
+        return;
+    }
+    if (pct < 0) {
+        pct = 0;
+    } else if (pct > 100) {
+        pct = 100;
+    }
+    lvgl_port_lock(0);
+    if (s_splash_step && step) {
+        lv_label_set_text(s_splash_step, step);
+    }
+    if (s_splash_bar) {
+        lv_bar_set_value(s_splash_bar, pct, LV_ANIM_OFF);
+    }
+    lv_refr_now(NULL);
     lvgl_port_unlock();
 }
 
@@ -827,6 +873,8 @@ void os_start(void)
     lv_display_add_event_cb(lv_display_get_default(), capture_done, LV_EVENT_REFR_READY, NULL);
     lv_obj_t *scr = lv_screen_active();
     lv_obj_clean(scr);
+    s_splash_bar = NULL;
+    s_splash_step = NULL;
     lv_obj_set_style_bg_color(scr, ui_col(COL_BG), 0);
     lv_obj_set_scrollable(scr, false);
     status_create(scr);

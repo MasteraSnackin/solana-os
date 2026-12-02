@@ -131,18 +131,19 @@ static void build(void)
     lv_obj_t *cap = label_at(s_view, &sol_mono_12, COL_DIM, "Scan for the page", 6, 8 + QR_BOX + 4, QR_BOX + 8);
     lv_obj_set_style_text_align(cap, LV_TEXT_ALIGN_CENTER, 0);
 
-    label_at(s_view, &sol_mono_12, COL_DIM, "CONTACT", COL_X, 8, COL_W);
-    label_at(s_view, &sol_font_20, COL_TEXT, s_name, COL_X, 24, COL_W);
-    label_at(s_view, &sol_font_14, COL_DIM, s_title, COL_X, 50, COL_W);
-    label_at(s_view, &sol_mono_12, COL_DIM, s_bio, COL_X, 70, COL_W);
+    label_at(s_view, ui_font_mono(), COL_DIM, "CONTACT", COL_X, 8, COL_W);
+    label_at(s_view, ui_font_wear_name(), COL_TEXT, s_name, COL_X, 24, COL_W);
+    label_at(s_view, ui_font_large() ? ui_font_title() : ui_font_body(), COL_DIM, s_title, COL_X,
+             ui_font_large() ? 58 : 50, COL_W);
+    label_at(s_view, ui_font_mono(), COL_DIM, s_bio, COL_X, ui_font_large() ? 90 : 70, COL_W);
 
-    ui_gradient_bar(s_view, COL_X, 92, COL_W, 3);
+    ui_gradient_bar(s_view, COL_X, ui_font_large() ? 112 : 92, COL_W, 3);
 
-    label_at(s_view, &sol_mono_12, COL_DIM, "CHANNEL", COL_X, 102, COL_W);
-    s_link_label = label_at(s_view, &sol_font_20, COL_AQUA, "", COL_X, 116, COL_W);
-    s_link_detail = label_at(s_view, &sol_font_14, COL_TEXT, "", COL_X, 142, COL_W);
-    s_link_idx = label_at(s_view, &sol_mono_12, COL_DIM, "", COL_X, 166, COL_W);
-    s_status = label_at(s_view, &sol_mono_12, COL_DIM, "", COL_X, CONTENT_H - 18, COL_W);
+    label_at(s_view, ui_font_mono(), COL_DIM, "CHANNEL", COL_X, ui_font_large() ? 122 : 102, COL_W);
+    s_link_label = label_at(s_view, ui_font_title(), COL_AQUA, "", COL_X, ui_font_large() ? 136 : 116, COL_W);
+    s_link_detail = label_at(s_view, ui_font_body(), COL_TEXT, "", COL_X, ui_font_large() ? 168 : 142, COL_W);
+    s_link_idx = label_at(s_view, ui_font_mono(), COL_DIM, "", COL_X, ui_font_large() ? 192 : 166, COL_W);
+    s_status = label_at(s_view, ui_font_mono(), COL_DIM, "", COL_X, CONTENT_H - 18, COL_W);
 
     update_link();
     update_status();

@@ -493,6 +493,14 @@ static int m_qr_text(lua_State *L)
 
 static const lv_font_t *font_for(lua_State *L, int size, bool mono)
 {
+    // Large text mode bumps body/title one step so store apps match Settings.
+    if (ui_font_large() && !mono) {
+        if (size == 14) {
+            size = 20;
+        } else if (size == 20) {
+            size = 32;
+        }
+    }
     switch (size) {
     case 12: return &sol_mono_12;
     case 14: return mono ? &sol_mono_12 : &sol_font_14;

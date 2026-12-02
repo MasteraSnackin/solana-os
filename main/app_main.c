@@ -56,22 +56,32 @@ void app_main(void)
 
     bsp_display_start();
     os_splash();
+    os_splash_progress(8, "Display ready");
 
     ESP_ERROR_CHECK(bsp_rgb_init());
+    os_splash_progress(18, "LEDs");
     if (bsp_battery_init() != ESP_OK) {
         ESP_LOGW(TAG, "battery ADC unavailable");
     }
+    os_splash_progress(28, "Power");
     if (os_wifi_init() != ESP_OK) {
         ESP_LOGE(TAG, "wifi unavailable");
     }
+    os_splash_progress(42, "Wi-Fi");
     os_cloud_init();
     os_mesh_init();
     os_bridge_init();
+    os_splash_progress(58, "Network");
     os_wifi_boot();     // after the mesh: the radio parks on its channel
+    os_splash_progress(70, "Radio");
     game_init();
+    os_splash_progress(80, "Game");
     boot_sweep();
+    os_splash_progress(88, "Sweep");
     lua_host_init();
+    os_splash_progress(94, "Lua");
     os_ble_init();      // the "ble" console command; Bluetooth stays off
+    os_splash_progress(100, "Ready");
 
     os_start();
     os_ota_init();
