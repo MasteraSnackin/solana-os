@@ -47,6 +47,7 @@ static sdmmc_card_t *s_card;
 static bsp_sd_state_t s_state = BSP_SD_NOT_MOUNTED;
 static esp_err_t s_last_err;
 static uint64_t s_total_bytes, s_free_bytes;
+static int s_freq_khz;
 
 #define LOCK()   xSemaphoreTakeRecursive(s_lock, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGiveRecursive(s_lock)
@@ -219,14 +220,13 @@ static void update_usage_locked(void)
     }
 }
 
-static esp_err_t mount_locked(bool format_if_unusable)
+// One mount attempt at a fixed post-init SPI clock. Probing is always 400 kHz.
+static esp_err_t mount_at_freq_locked(bool format_if_unusable, int freq_khz)
 {
-    if (s_card) {
-        return ESP_OK;
-    }
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.slot = BOARD_SPI_HOST;
     host.do_transaction = sd_do_transaction;
+    host.max_freq_khz = freq_khz;
 
     sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
     slot.host_id = BOARD_SPI_HOST;
@@ -237,6 +237,7 @@ static esp_err_t mount_locked(bool format_if_unusable)
         .max_files = 5,
         .allocation_unit_size = 4096,
     };
+    s_freq_khz = 0;
     esp_err_t err = esp_vfs_fat_sdspi_mount(BSP_SD_MOUNT, &host, &slot, &cfg, &s_card);
     // The card is initialised after both a clean mount and a FAT failure.
     if ((err == ESP_OK || err == ESP_FAIL) && probe_ignores_cs()) {
@@ -266,10 +267,43 @@ static esp_err_t mount_locked(bool format_if_unusable)
     if (err != ESP_OK) {
         s_card = NULL;
         park_card();
-        ESP_LOGW(TAG, "mount failed: %s -> %s", esp_err_to_name(err), bsp_sd_state_str(s_state));
+        ESP_LOGW(TAG, "mount at %d kHz failed: %s -> %s", freq_khz, esp_err_to_name(err),
+                 bsp_sd_state_str(s_state));
     } else {
+        // Card reports the negotiated SPI clock after set_card_clk.
+        if (s_card->real_freq_khz > 0) {
+            s_freq_khz = s_card->real_freq_khz;
+        } else if (s_card->max_freq_khz > 0) {
+            s_freq_khz = s_card->max_freq_khz;
+        } else {
+            s_freq_khz = freq_khz;
+        }
         update_usage_locked();
-        ESP_LOGI(TAG, "mounted %s", s_card->cid.name);
+        ESP_LOGI(TAG, "mounted %s at %d kHz (requested %d)", s_card->cid.name, s_freq_khz, freq_khz);
+    }
+    return err;
+}
+
+static esp_err_t mount_locked(bool format_if_unusable)
+{
+    if (s_card) {
+        return ESP_OK;
+    }
+#if defined(CONFIG_SOLANA_OS_SD_SPI_SAFE_CLOCK) && CONFIG_SOLANA_OS_SD_SPI_SAFE_CLOCK
+    const int preferred = BOARD_SD_SPI_FALLBACK_FREQ_KHZ;
+#else
+    const int preferred = BOARD_SD_SPI_FREQ_KHZ;
+#endif
+    const int fallback = BOARD_SD_SPI_FALLBACK_FREQ_KHZ;
+
+    esp_err_t err = mount_at_freq_locked(format_if_unusable, preferred);
+    // Retry at 20 MHz when a faster clock looks like the culprit. Skip empty
+    // slots and cards rejected for CS non-compliance — those are not clock bugs.
+    if (err != ESP_OK && preferred > fallback &&
+        s_state != BSP_SD_NO_CARD && s_state != BSP_SD_INCOMPATIBLE) {
+        ESP_LOGW(TAG, "falling back to %d kHz after %s at %d kHz", fallback,
+                 esp_err_to_name(err), preferred);
+        err = mount_at_freq_locked(format_if_unusable, fallback);
     }
     return err;
 }
@@ -295,6 +329,7 @@ esp_err_t bsp_sd_unmount(void)
         park_card();
     }
     s_state = BSP_SD_NOT_MOUNTED;
+    s_freq_khz = 0;
     UNLOCK();
     return err;
 }
@@ -334,12 +369,16 @@ void bsp_sd_get_info(bsp_sd_info_t *out)
     LOCK();
     out->state = s_state;
     out->last_err = s_last_err;
+    out->freq_khz = s_freq_khz;
     if (s_card) {
         strlcpy(out->name, s_card->cid.name, sizeof(out->name));
         out->type = (s_card->ocr & SD_OCR_SDHC_CAP) ? "SDHC/SDXC" : "SDSC";
         out->card_mb = (uint32_t)(((uint64_t)s_card->csd.capacity * s_card->csd.sector_size) >> 20);
         out->total_bytes = s_total_bytes;
         out->free_bytes = s_free_bytes;
+        if (out->freq_khz <= 0 && s_card->max_freq_khz > 0) {
+            out->freq_khz = s_card->max_freq_khz;
+        }
     }
     UNLOCK();
 }

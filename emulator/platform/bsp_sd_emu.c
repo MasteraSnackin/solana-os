@@ -163,6 +163,7 @@ void bsp_sd_get_info(bsp_sd_info_t *out)
         out->card_mb = CARD_MB;
         out->total_bytes = FAT_BYTES;
         out->free_bytes = FAT_BYTES > s_used ? FAT_BYTES - s_used : 0;
+        out->freq_khz = BOARD_SD_SPI_FREQ_KHZ;
     }
 }
 

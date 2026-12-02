@@ -22,12 +22,17 @@
 #define BOARD_LCD_H_RES         320
 #define BOARD_LCD_V_RES         240
 // 40 MHz: a full frame is 31 ms on the wire (61 ms at 20 MHz, the reference's
-// clock), so the app area redraws at 25 fps instead of 15 (measured). The
-// card keeps its own 20 MHz on the same bus.
+// clock), so the app area redraws at 25 fps instead of 15 (measured).
 #define BOARD_LCD_PCLK_HZ       (40 * 1000 * 1000)
 
 // microSD (SPI mode, no card-detect or write-protect lines)
 #define BOARD_SD_CS             4
+// Prefer 40 MHz on the shared SPI2 bus (same wire rate as the LCD). SDSPI only
+// offers integer fractions of 40 MHz; High Speed cards take 40, Default Speed
+// stays at 20. bsp_sd_mount() falls back to the safe clock on CRC/init fail.
+// Force the fallback at build time with CONFIG_SOLANA_OS_SD_SPI_SAFE_CLOCK.
+#define BOARD_SD_SPI_FREQ_KHZ           40000
+#define BOARD_SD_SPI_FALLBACK_FREQ_KHZ  20000
 
 // I2C: TCA9534 I/O expander, P0..P5 = PB1..PB6 (active low), P6/P7 unconnected
 #define BOARD_I2C_PORT          I2C_NUM_0
