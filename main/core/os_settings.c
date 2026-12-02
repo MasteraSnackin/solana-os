@@ -17,6 +17,7 @@ static const struct {
     [OS_SET_BRIGHTNESS] = {"bright", OS_BRIGHTNESS_MAX},
     // The key 0.4.1-0.4.2 used, with the same meaning: what a badge saved then holds.
     [OS_SET_LCD_INVERT] = {"lcd_invert", 1},
+    [OS_SET_LAUNCHER_SKIN] = {"launch_skin", 0},   // pocket-battle default; see launcher_prefs.h
 };
 
 static int32_t s_val[OS_SET_COUNT];

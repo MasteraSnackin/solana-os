@@ -12,10 +12,11 @@
 #include "core/os_api.h"
 #include "core/os_cloud.h"
 #include "esp_app_desc.h"
+#include "core/launcher_prefs.h"
 #include "core/os_settings.h"
 #include "core/ui.h"
 
-enum { ROW_THEME, ROW_BRIGHTNESS, ROW_INVERT, ROW_UPDATE, ROW_CALIB, ROW_RESET, ROW_COUNT };
+enum { ROW_THEME, ROW_SKIN, ROW_BRIGHTNESS, ROW_INVERT, ROW_UPDATE, ROW_CALIB, ROW_RESET, ROW_COUNT };
 
 static ui_list_t *s_list;
 
@@ -28,6 +29,16 @@ static void row(int i, ui_row_t *r, void *ctx)
         strlcpy(r->sub, light ? "Black on white, QR code included" : "White on black, QR code included",
                 sizeof(r->sub));
         strlcpy(r->right, light ? "Light" : "Dark", sizeof(r->right));
+        r->right_color = COL_TEXT;
+        break;
+    }
+    case ROW_SKIN: {
+        bool scott = os_setting(OS_SET_LAUNCHER_SKIN) == OS_LAUNCHER_SKIN_SCOTT;
+        strlcpy(r->title, "Launcher skin", sizeof(r->title));
+        strlcpy(r->sub, scott ? "Scott vs World comic fight roster"
+                              : "Pocket-battle bright tiles",
+                sizeof(r->sub));
+        strlcpy(r->right, scott ? "Scott" : "Pocket", sizeof(r->right));
         r->right_color = COL_TEXT;
         break;
     }
@@ -143,7 +154,9 @@ static bool on_key(os_key_t k, bool repeat)
         set_brightness(k);
         return true;
     }
-    bool change = k == OS_KEY_SELECT || ((k == OS_KEY_LEFT || k == OS_KEY_RIGHT) && (i == ROW_THEME || i == ROW_INVERT));
+    bool change = k == OS_KEY_SELECT
+               || ((k == OS_KEY_LEFT || k == OS_KEY_RIGHT)
+                   && (i == ROW_THEME || i == ROW_SKIN || i == ROW_INVERT));
     if (!change || repeat) {
         return k != OS_KEY_BACK;
     }
@@ -152,6 +165,16 @@ static bool on_key(os_key_t k, bool repeat)
         os_setting_set(OS_SET_THEME, ui_light() ? OS_THEME_DARK : OS_THEME_LIGHT);
         os_theme_apply();       // rebuilds this app too; s_list is new afterwards
         break;
+    case ROW_SKIN: {
+        int cur = os_setting(OS_SET_LAUNCHER_SKIN);
+        int next = (cur == OS_LAUNCHER_SKIN_SCOTT) ? OS_LAUNCHER_SKIN_POCKET
+                                                   : OS_LAUNCHER_SKIN_SCOTT;
+        os_setting_set(OS_SET_LAUNCHER_SKIN, next);
+        ui_list_refresh(s_list);
+        os_toast(next == OS_LAUNCHER_SKIN_SCOTT ? "Scott skin — open home"
+                                                : "Pocket skin — open home");
+        break;
+    }
     case ROW_INVERT:
         os_setting_set(OS_SET_LCD_INVERT, !os_setting(OS_SET_LCD_INVERT));
         os_invert_apply();
