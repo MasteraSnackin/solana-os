@@ -22,6 +22,7 @@
 #include "gfx.h"
 #include "soundux.h"
 #include "display.h"
+#include "snapshot.h"
 
 static const char *TAG = "snesemu";
 
@@ -52,6 +53,50 @@ static uint8_t *s_subz;
 static uint8_t *s_save_snap;
 static size_t s_save_bytes;
 static char s_title[ROM_NAME_LEN];
+static FILE *s_state_fp;
+
+/* snes9x2002 snapshot.c streams through these (FILE → SD). */
+static int statef_open_file(const char *fname, const char *mode)
+{
+    if (s_state_fp) {
+        fclose(s_state_fp);
+        s_state_fp = NULL;
+    }
+    if (!fname || !fname[0] || !mode) {
+        return 0;
+    }
+    s_state_fp = fopen(fname, mode);
+    return s_state_fp != NULL;
+}
+
+static int statef_read_file(void *p, int l)
+{
+    if (!s_state_fp || !p || l <= 0) {
+        return 0;
+    }
+    return (int)fread(p, 1, (size_t)l, s_state_fp);
+}
+
+static int statef_write_file(void *p, int l)
+{
+    if (!s_state_fp || !p || l <= 0) {
+        return 0;
+    }
+    return (int)fwrite(p, 1, (size_t)l, s_state_fp);
+}
+
+static void statef_close_file(void)
+{
+    if (s_state_fp) {
+        fclose(s_state_fp);
+        s_state_fp = NULL;
+    }
+}
+
+int (*statef_open)(const char *fname, const char *mode) = statef_open_file;
+int (*statef_read)(void *p, int l) = statef_read_file;
+int (*statef_write)(void *p, int l) = statef_write_file;
+void (*statef_close)(void) = statef_close_file;
 
 void S9xSetStreamBuffer(unsigned char *buffer, unsigned long long size)
 {
@@ -407,6 +452,46 @@ bool snes_core_save_dirty(void)
         return false;
     }
     return memcmp(s_save_snap, Memory.SRAM, s_save_bytes) != 0;
+}
+
+bool snes_core_state_save(const char *path)
+{
+    if (!s_booted || !path || !path[0]) {
+        return false;
+    }
+    bool ok = S9xFreezeGame(path);
+    if (ok) {
+        ESP_LOGI(TAG, "state saved %s", path);
+        /* Keep battery snap in sync so idle .sav write is not spuriously dirty. */
+        if (s_save_snap && s_save_bytes && Memory.SRAM) {
+            memcpy(s_save_snap, Memory.SRAM, s_save_bytes);
+        }
+    } else {
+        ESP_LOGW(TAG, "state save failed %s", path);
+    }
+    return ok;
+}
+
+bool snes_core_state_load(const char *path)
+{
+    if (!s_booted || !path || !path[0]) {
+        return false;
+    }
+    bool ok = S9xUnfreezeGame(path);
+    if (ok) {
+        ESP_LOGI(TAG, "state loaded %s", path);
+        Settings.APUEnabled = FALSE;
+        CPU.APU_APUExecuting = FALSE;
+        S9xSetSoundMute(TRUE);
+        if (s_save_snap && s_save_bytes && Memory.SRAM) {
+            memcpy(s_save_snap, Memory.SRAM, s_save_bytes);
+        }
+        s_skip_i = 0;
+        s_drawn = 0;
+    } else {
+        ESP_LOGW(TAG, "state load failed %s", path);
+    }
+    return ok;
 }
 
 const char *snes_core_title(void)

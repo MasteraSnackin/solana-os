@@ -28,13 +28,13 @@
 //   SELECT+CANCEL         START (second mapping; does not steal HOME)
 //   LEFT+RIGHT            SELECT (GB)
 //   SELECT+START          exit to ROM list  (badge SELECT + UP+DOWN)
-//   SELECT+A              write battery .sav now  (GB SELECT + A:
-//                         LEFT+RIGHT + badge SELECT)
+//   SELECT+A              save state to current slot (.ssN on SD)
+//   SELECT+B              load state from current slot
+//   START+LEFT / RIGHT    previous / next save-state slot (0–9)
 //   BOOT (HOME)           OS exit; cart RAM is saved
 //   console `key start` injects GB START for 350 ms
-// Battery SRAM is written to <rom>.sav next to the ROM (same basename), on
-// those chords, ~1 s after the game last wrote cart RAM, every minute while
-// dirty, and when leaving.
+// Battery SRAM still auto-writes to <rom>.sav when dirty and on quit.
+// Save states are <rom>.ss0 … <rom>.ss9 next to the ROM.
 
 #include <dirent.h>
 #include <stdio.h>
@@ -53,6 +53,7 @@
 #include "core/os_mem.h"
 #include "core/ui.h"
 #include "apps/emu_pad.h"
+#include "apps/emu_state.h"
 
 #define ENABLE_SOUND                 0
 #define ENABLE_LCD                   1
@@ -106,8 +107,10 @@ static TaskHandle_t s_task;
 static SemaphoreHandle_t s_done;
 static volatile bool s_quit;
 static volatile bool s_back_to_list;
-static int64_t s_exit_since, s_save_since;
-static bool s_save_armed = true;
+static int64_t s_exit_since, s_state_since;
+static bool s_state_armed = true;
+static bool s_slot_armed = true;
+static int s_state_slot;
 static lv_obj_t *s_root, *s_msg, *s_hint;
 static uint16_t *s_blit_fb[GB_BLIT_BUFS];
 static TaskHandle_t s_blit_task;
@@ -287,11 +290,105 @@ static void save_ram(emu_t *e, bool toast)
     }
 }
 
+static void gb_rebind(emu_t *e)
+{
+    e->gb.gb_rom_read = rom_read;
+    e->gb.gb_rom_read_16bit = rom_read16;
+    e->gb.gb_rom_read_32bit = rom_read32;
+    e->gb.gb_cart_ram_read = ram_read;
+    e->gb.gb_cart_ram_write = ram_write;
+    e->gb.gb_error = gb_err;
+    e->gb.gb_serial_tx = NULL;
+    e->gb.gb_serial_rx = NULL;
+    e->gb.gb_bootrom_read = NULL;
+    e->gb.display.lcd_draw_line = draw_line;
+    e->gb.direct.priv = e;
+}
+
+static bool state_save(emu_t *e, int slot)
+{
+    char path[PATH_MAX_LEN];
+    emu_state_path(path, sizeof(path), e->rom_path, slot);
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        return false;
+    }
+    struct gb_s snap = e->gb;
+    snap.gb_rom_read = NULL;
+    snap.gb_rom_read_16bit = NULL;
+    snap.gb_rom_read_32bit = NULL;
+    snap.gb_cart_ram_read = NULL;
+    snap.gb_cart_ram_write = NULL;
+    snap.gb_error = NULL;
+    snap.gb_serial_tx = NULL;
+    snap.gb_serial_rx = NULL;
+    snap.gb_bootrom_read = NULL;
+    snap.display.lcd_draw_line = NULL;
+    snap.direct.priv = NULL;
+
+    uint32_t ver = EMU_STATE_VERSION;
+    uint32_t gb_sz = (uint32_t)sizeof(struct gb_s);
+    uint32_t ram_sz = (uint32_t)e->ram_size;
+    bool ok = fwrite(EMU_STATE_MAGIC, 1, 4, f) == 4 &&
+              fwrite(&ver, 1, 4, f) == 4 &&
+              fwrite(&gb_sz, 1, 4, f) == 4 &&
+              fwrite(&ram_sz, 1, 4, f) == 4 &&
+              fwrite(&snap, 1, sizeof(snap), f) == sizeof(snap) &&
+              (ram_sz == 0 || (e->ram && fwrite(e->ram, 1, ram_sz, f) == ram_sz));
+    fclose(f);
+    if (ok) {
+        ESP_LOGI(TAG, "state saved slot %d %s (%u+%u)", slot, path,
+                 (unsigned)sizeof(snap), (unsigned)ram_sz);
+    } else {
+        remove(path);
+    }
+    return ok;
+}
+
+static bool state_load(emu_t *e, int slot)
+{
+    char path[PATH_MAX_LEN];
+    emu_state_path(path, sizeof(path), e->rom_path, slot);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return false;
+    }
+    char magic[4];
+    uint32_t ver = 0, gb_sz = 0, ram_sz = 0;
+    struct gb_s snap;
+    bool ok = fread(magic, 1, 4, f) == 4 &&
+              memcmp(magic, EMU_STATE_MAGIC, 4) == 0 &&
+              fread(&ver, 1, 4, f) == 4 && ver == EMU_STATE_VERSION &&
+              fread(&gb_sz, 1, 4, f) == 4 && gb_sz == (uint32_t)sizeof(struct gb_s) &&
+              fread(&ram_sz, 1, 4, f) == 4 && ram_sz == (uint32_t)e->ram_size &&
+              fread(&snap, 1, sizeof(snap), f) == sizeof(snap) &&
+              (ram_sz == 0 || (e->ram && fread(e->ram, 1, ram_sz, f) == ram_sz));
+    fclose(f);
+    if (!ok) {
+        ESP_LOGW(TAG, "state load rejected %s", path);
+        return false;
+    }
+    e->gb = snap;
+    gb_rebind(e);
+    e->ram_dirty = false;
+    e->drawn = false;
+    ESP_LOGI(TAG, "state loaded slot %d %s", slot, path);
+    return true;
+}
+
 static uint8_t joypad(void)
 {
     uint32_t held = emu_pad_joy(&s_pad);
     emu_pad_log(&s_pad, held, TAG);
     return (uint8_t)~held;
+}
+
+static void toast_slot(emu_t *e)
+{
+    char msg[24];
+    snprintf(msg, sizeof(msg), "Slot %d%s", s_state_slot,
+             emu_state_exists(e->rom_path, s_state_slot) ? "" : " (empty)");
+    os_toast(msg);
 }
 
 static void chords(emu_t *e, int64_t now)
@@ -307,20 +404,30 @@ static void chords(emu_t *e, int64_t now)
         s_exit_since = 0;
     }
 
-    if (s_pad.save_chord) {
-        if (s_save_armed && (!s_save_since || now - s_save_since >= CHORD_MS * 1000LL)) {
-            if (e->ram_size) {
-                e->ram_dirty = true;
-                save_ram(e, true);
-            } else {
-                os_toast("This game has no save RAM");
-            }
-            s_save_since = now;
-            s_save_armed = false;
+    if (s_pad.slot_dec_chord || s_pad.slot_inc_chord) {
+        if (s_slot_armed) {
+            s_state_slot = emu_state_clamp_slot(
+                s_state_slot + (s_pad.slot_inc_chord ? 1 : -1));
+            toast_slot(e);
+            s_slot_armed = false;
         }
     } else {
-        s_save_armed = true;
-        s_save_since = 0;
+        s_slot_armed = true;
+    }
+
+    if (s_pad.save_chord || s_pad.load_chord) {
+        if (s_state_armed && (!s_state_since || now - s_state_since >= CHORD_MS * 1000LL)) {
+            if (s_pad.save_chord) {
+                os_toast(state_save(e, s_state_slot) ? "State saved" : "State save failed");
+            } else {
+                os_toast(state_load(e, s_state_slot) ? "State loaded" : "No state / load failed");
+            }
+            s_state_since = now;
+            s_state_armed = false;
+        }
+    } else {
+        s_state_armed = true;
+        s_state_since = 0;
     }
 }
 
@@ -570,8 +677,10 @@ static void emu_task(void *arg)
     // Draw every emulated frame. Skip 1-of-2 was ~30 shown / 60 emu after
     // the 320x240 stretch. false presents each one (Peanut-GB default).
     e->gb.direct.frame_skip = false;
-    s_exit_since = s_save_since = 0;
-    s_save_armed = true;
+    s_exit_since = s_state_since = 0;
+    s_state_armed = true;
+    s_slot_armed = true;
+    s_state_slot = 0;
     emu_pad_reset(&s_pad);
     char title[17];
     ESP_LOGI(TAG, "%s: %u KB ROM, %u B cart RAM, cgb=%u emu_t %u B",
@@ -767,7 +876,7 @@ static void start(const char *path)
         show_picker();
         return;
     }
-    os_toast("UP+DOWN or SELECT+CANCEL = Start");
+    os_toast("SELECT+A/B = state  START+LEFT/RIGHT = slot");
 }
 
 static void enter(lv_obj_t *root)

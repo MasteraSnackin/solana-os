@@ -20,6 +20,7 @@
 #include <nofconfig.h>
 #include <nes.h>
 #include <nes_rom.h>
+#include <nesstate.h>
 #include <nesinput.h>
 #include <nes_ppu.h>
 #include <osd.h>
@@ -525,6 +526,43 @@ void nes_core_save(const char *sav_path, bool force)
 bool nes_core_save_dirty(void)
 {
     return s_save_dirty;
+}
+
+void nes_core_state_set_slot(int slot)
+{
+    state_setslot(slot);
+}
+
+bool nes_core_state_save(void)
+{
+    if (!s_booted || !s_nes) {
+        return false;
+    }
+    int rc = state_save();
+    if (rc == 0) {
+        snap_sram();
+        ESP_LOGI(TAG, "state saved");
+        return true;
+    }
+    ESP_LOGW(TAG, "state save failed (%d)", rc);
+    return false;
+}
+
+bool nes_core_state_load(void)
+{
+    if (!s_booted || !s_nes) {
+        return false;
+    }
+    int rc = state_load();
+    if (rc == 0) {
+        snap_sram();
+        s_skip_i = 0;
+        s_drawn = false;
+        ESP_LOGI(TAG, "state loaded");
+        return true;
+    }
+    ESP_LOGW(TAG, "state load failed (%d)", rc);
+    return false;
 }
 
 const char *nes_core_title(void)
