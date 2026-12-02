@@ -1,0 +1,10 @@
+# Default keep-all tip refs (newest useful tip last).
+# Lines: git ref (branch, tag, or SHA). Blank / # comments ignored.
+# Prefer the latest keep-all tip that already includes Social Battery, then
+# stack new apps on top. Bare-badge (#11) is intentionally omitted — it drops apps.
+#
+# Fetch first: git fetch origin cursor/social-battery-flash-21d2 cursor/wear-mode-9936
+# Base keep-all flash tip with Social Battery (PR #62 context):
+origin/cursor/social-battery-flash-21d2
+# Wear Mode stacked on that tip (PR #63):
+origin/cursor/wear-mode-9936
