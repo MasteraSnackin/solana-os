@@ -1,6 +1,7 @@
 // Silent MJPEG player: list .mjpeg/.mjpg (and JPEG-sequence folders) under
 // /sdcard/videos, decode baseline JPEG frames with TJpgDec, blit to the
-// ILI9341 via bsp_lcd_blit_rgb565. No audio. Target ~8–12 fps at 320×240.
+// ILI9341 via bsp_lcd_blit_rgb565. Playlist advances on EOF; NVS remembers
+// the last clip + byte/frame offset for resume. No audio. Target ~8–12 fps.
 
 #include <ctype.h>
 #include <dirent.h>
@@ -17,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "nvs.h"
 
 #include "bsp.h"
 #include "core/os.h"
@@ -36,6 +38,8 @@ static const char *TAG = "vidplayer";
 #define FRAME_US        (1000000 / TARGET_FPS)
 #define TASK_PRIO       3
 #define TASK_STACK      (12 * 1024)
+#define NVS_NS          "vidplayer"
+#define SAVE_EVERY_N    30              // persist resume every N shown frames
 
 typedef enum { CLIP_MJPEG = 0, CLIP_SEQ } clip_kind_t;
 
@@ -54,14 +58,24 @@ static SemaphoreHandle_t s_done;
 static volatile bool s_quit;
 static volatile bool s_paused;
 static volatile bool s_back_to_list;
+static volatile int s_skip;             // -1 prev, +1 next, 0 none
 static char s_play_path[PATH_MAX_LEN];
 static clip_kind_t s_play_kind;
+static int s_play_idx;
+static int32_t s_play_pos;              // byte offset (MJPEG) or frame index (SEQ)
+static int32_t s_resume_pos;            // seek target when starting a clip
+
+static char s_saved_path[PATH_MAX_LEN];
+static int32_t s_saved_pos;
+static bool s_saved_ok;
 
 static uint16_t *s_fb;
 static uint8_t *s_jpg;
 
 static void show_picker(void);
 static void play_video(bool on);
+static void save_resume(const char *path, int32_t pos);
+static void load_resume(void);
 
 // ---- helpers --------------------------------------------------------------
 
@@ -79,6 +93,18 @@ static bool is_mjpeg(const char *name)
 static bool is_jpeg(const char *name)
 {
     return ends_with(name, ".jpg") || ends_with(name, ".jpeg");
+}
+
+static const char *clip_basename(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+
+static int cmp_clip(const void *a, const void *b)
+{
+    const clip_t *ca = a, *cb = b;
+    return strcasecmp(clip_basename(ca->path), clip_basename(cb->path));
 }
 
 static int cmp_str(const void *a, const void *b)
@@ -145,22 +171,39 @@ static void scan_dir(const char *dir)
         }
     }
     closedir(d);
+    if (s_nclips > 1) {
+        qsort(s_clips, (size_t)s_nclips, sizeof(s_clips[0]), cmp_clip);
+    }
+}
+
+static int find_clip(const char *path)
+{
+    if (!path || !path[0]) {
+        return -1;
+    }
+    for (int i = 0; i < s_nclips; i++) {
+        if (!strcmp(s_clips[i].path, path)) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 static void clip_row(int i, ui_row_t *row, void *ctx)
 {
     (void)ctx;
-    const char *slash = strrchr(s_clips[i].path, '/');
-    const char *name = slash ? slash + 1 : s_clips[i].path;
+    const char *name = clip_basename(s_clips[i].path);
     strlcpy(row->title, name, sizeof(row->title));
+    bool resumable = s_saved_ok && s_saved_pos > 0 && !strcmp(s_saved_path, s_clips[i].path);
     if (s_clips[i].kind == CLIP_SEQ) {
-        strlcpy(row->sub, "JPEG sequence folder", sizeof(row->sub));
-        strlcpy(row->right, "seq", sizeof(row->right));
+        strlcpy(row->sub, resumable ? "JPEG sequence · resume" : "JPEG sequence folder",
+                sizeof(row->sub));
+        strlcpy(row->right, resumable ? "resume" : "seq", sizeof(row->right));
     } else {
-        strlcpy(row->sub, "MJPEG (silent)", sizeof(row->sub));
-        strlcpy(row->right, "mjpeg", sizeof(row->right));
+        strlcpy(row->sub, resumable ? "MJPEG · resume" : "MJPEG (silent)", sizeof(row->sub));
+        strlcpy(row->right, resumable ? "resume" : "mjpeg", sizeof(row->right));
     }
-    row->right_color = COL_DIM;
+    row->right_color = resumable ? COL_AQUA : COL_DIM;
 }
 
 static void message(const char *text)
@@ -213,6 +256,46 @@ static int choose_scale(int w, int h)
         }
     }
     return 3;
+}
+
+// ---- NVS resume -----------------------------------------------------------
+
+static void save_resume(const char *path, int32_t pos)
+{
+    if (!path || !path[0]) {
+        return;
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    nvs_set_str(h, "path", path);
+    nvs_set_i32(h, "pos", pos < 0 ? 0 : pos);
+    nvs_commit(h);
+    nvs_close(h);
+    strlcpy(s_saved_path, path, sizeof(s_saved_path));
+    s_saved_pos = pos < 0 ? 0 : pos;
+    s_saved_ok = true;
+}
+
+static void load_resume(void)
+{
+    s_saved_path[0] = 0;
+    s_saved_pos = 0;
+    s_saved_ok = false;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    size_t n = sizeof(s_saved_path);
+    if (nvs_get_str(h, "path", s_saved_path, &n) == ESP_OK && s_saved_path[0]) {
+        int32_t v = 0;
+        if (nvs_get_i32(h, "pos", &v) == ESP_OK && v >= 0) {
+            s_saved_pos = v;
+        }
+        s_saved_ok = true;
+    }
+    nvs_close(h);
 }
 
 // Read next JPEG from an MJPEG FILE* into s_jpg; returns length or 0 at EOF/err.
@@ -300,17 +383,25 @@ static void free_seq(char **names, int n)
 
 static bool decode_blit(const uint8_t *jpg, size_t len)
 {
-    // Peek SOF dimensions without a full decode: try scale 0 info; on failure bail.
     vidplayer_jpeg_info_t info;
     if (!vidplayer_jpeg_info(jpg, len, 0, &info)) {
         return false;
     }
     int scale = choose_scale((int)info.width, (int)info.height);
-    // Re-decode at chosen scale (second jd_prepare — frames are small).
     if (!vidplayer_jpeg_decode(jpg, len, scale, s_fb, PANEL_W, PANEL_H, PANEL_W, true, &info)) {
         return false;
     }
     return bsp_lcd_blit_rgb565(0, 0, PANEL_W, PANEL_H, s_fb, PANEL_W) == ESP_OK;
+}
+
+static void apply_clip_index(int idx)
+{
+    if (idx < 0 || idx >= s_nclips) {
+        return;
+    }
+    s_play_idx = idx;
+    strlcpy(s_play_path, s_clips[idx].path, sizeof(s_play_path));
+    s_play_kind = s_clips[idx].kind;
 }
 
 static void back_to_list(void *arg)
@@ -328,6 +419,171 @@ static void back_to_list(void *arg)
     }
 }
 
+// Pace one frame; returns after delay/yield. Updates late counter.
+static void pace_frame(int64_t *next, int *late)
+{
+    int64_t now = esp_timer_get_time();
+    *next += FRAME_US;
+    if (*next - now >= 5000) {
+        vTaskDelay(pdMS_TO_TICKS((*next - now) / 1000));
+    } else if (now - *next > 100000) {
+        *next = now;
+        (*late)++;
+    } else {
+        taskYIELD();
+    }
+}
+
+static void wait_unpaused(int64_t *next)
+{
+    while (s_paused && !s_quit && s_skip == 0) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        *next = esp_timer_get_time();
+    }
+}
+
+// Play one MJPEG file from s_resume_pos. Returns: 0 EOF, 1 skip, -1 quit/err.
+static int play_mjpeg_once(int64_t *next, int *shown, int *late, int64_t *stat_t)
+{
+    FILE *f = fopen(s_play_path, "rb");
+    if (!f) {
+        ESP_LOGE(TAG, "open %s", s_play_path);
+        return -1;
+    }
+    bool from_resume = s_resume_pos > 0;
+    if (from_resume) {
+        if (fseek(f, (long)s_resume_pos, SEEK_SET) != 0) {
+            fseek(f, 0, SEEK_SET);
+            from_resume = false;
+            s_resume_pos = 0;
+        }
+    }
+    s_play_pos = s_resume_pos > 0 ? s_resume_pos : 0;
+    s_resume_pos = 0;
+
+    int rc = 0;
+    int since_save = 0;
+    bool first = true;
+    while (!s_quit) {
+        wait_unpaused(next);
+        if (s_quit) {
+            rc = -1;
+            break;
+        }
+        if (s_skip != 0) {
+            rc = 1;
+            break;
+        }
+        long before = ftell(f);
+        size_t n = read_mjpeg_frame(f);
+        if (!n) {
+            // Stale resume past EOF → restart once; else playlist next.
+            if (first && from_resume) {
+                clearerr(f);
+                fseek(f, 0, SEEK_SET);
+                s_play_pos = 0;
+                from_resume = false;
+                first = false;
+                continue;
+            }
+            rc = 0;
+            break;
+        }
+        first = false;
+        long after = ftell(f);
+        if (after >= 0) {
+            s_play_pos = (int32_t)after;
+        } else if (before >= 0) {
+            s_play_pos = (int32_t)before;
+        }
+        if (decode_blit(s_jpg, n)) {
+            (*shown)++;
+            since_save++;
+            if (since_save >= SAVE_EVERY_N) {
+                save_resume(s_play_path, s_play_pos);
+                since_save = 0;
+            }
+        }
+        pace_frame(next, late);
+        int64_t now = esp_timer_get_time();
+        if (now - *stat_t >= 5000000) {
+            double s = (now - *stat_t) / 1e6;
+            ESP_LOGI(TAG, "%.1f fps shown, %d late", (*shown) / s, *late);
+            *shown = *late = 0;
+            *stat_t = now;
+        }
+    }
+    save_resume(s_play_path, s_play_pos);
+    fclose(f);
+    return rc;
+}
+
+// Play one JPEG-sequence folder. Returns: 0 EOF, 1 skip, -1 quit/err.
+static int play_seq_once(int64_t *next, int *shown, int *late, int64_t *stat_t)
+{
+    char **names = NULL;
+    int nnames = 0;
+    if (list_seq_jpgs(s_play_path, &names, &nnames) != 0 || nnames == 0) {
+        ESP_LOGE(TAG, "no jpegs in %s", s_play_path);
+        free_seq(names, nnames);
+        return -1;
+    }
+    int i = (int)s_resume_pos;
+    if (i < 0 || i >= nnames) {
+        i = 0;
+    }
+    s_resume_pos = 0;
+    s_play_pos = i;
+
+    int rc = 0;
+    int since_save = 0;
+    while (!s_quit) {
+        wait_unpaused(next);
+        if (s_quit) {
+            rc = -1;
+            break;
+        }
+        if (s_skip != 0) {
+            rc = 1;
+            break;
+        }
+        char path[PATH_MAX_LEN];
+        snprintf(path, sizeof(path), "%s/%s", s_play_path, names[i]);
+        FILE *f = fopen(path, "rb");
+        size_t n = 0;
+        if (f) {
+            n = fread(s_jpg, 1, FRAME_MAX, f);
+            fclose(f);
+        }
+        s_play_pos = i;
+        if (n >= 4 && decode_blit(s_jpg, n)) {
+            (*shown)++;
+            since_save++;
+            if (since_save >= SAVE_EVERY_N) {
+                save_resume(s_play_path, s_play_pos);
+                since_save = 0;
+            }
+        }
+        i++;
+        if (i >= nnames) {
+            rc = 0;     // finished sequence → playlist next
+            s_play_pos = 0;
+            break;
+        }
+        pace_frame(next, late);
+        int64_t now = esp_timer_get_time();
+        if (now - *stat_t >= 5000000) {
+            double s = (now - *stat_t) / 1e6;
+            ESP_LOGI(TAG, "%.1f fps shown, %d late", (*shown) / s, *late);
+            *shown = *late = 0;
+            *stat_t = now;
+        }
+    }
+    save_resume(s_play_path, s_play_pos);
+    free_seq(names, nnames);
+    return rc;
+}
+
 static void play_task(void *arg)
 {
     (void)arg;
@@ -335,99 +591,40 @@ static void play_task(void *arg)
     int shown = 0, late = 0;
     int64_t stat_t = next;
 
-    if (s_play_kind == CLIP_MJPEG) {
-        FILE *f = fopen(s_play_path, "rb");
-        if (!f) {
-            ESP_LOGE(TAG, "open %s", s_play_path);
-            goto out;
+    while (!s_quit && s_nclips > 0) {
+        int rc;
+        if (s_play_kind == CLIP_MJPEG) {
+            rc = play_mjpeg_once(&next, &shown, &late, &stat_t);
+        } else {
+            rc = play_seq_once(&next, &shown, &late, &stat_t);
         }
-        while (!s_quit) {
-            while (s_paused && !s_quit) {
-                vTaskDelay(pdMS_TO_TICKS(50));
-                next = esp_timer_get_time();
-            }
-            if (s_quit) {
-                break;
-            }
-            size_t n = read_mjpeg_frame(f);
-            if (!n) {
-                // Loop from start
-                clearerr(f);
-                fseek(f, 0, SEEK_SET);
-                n = read_mjpeg_frame(f);
-                if (!n) {
-                    break;
-                }
-            }
-            if (decode_blit(s_jpg, n)) {
-                shown++;
-            }
-            int64_t now = esp_timer_get_time();
-            next += FRAME_US;
-            if (next - now >= 5000) {
-                vTaskDelay(pdMS_TO_TICKS((next - now) / 1000));
-            } else if (now - next > 100000) {
-                next = now;
-                late++;
-            } else {
-                taskYIELD();
-            }
-            now = esp_timer_get_time();
-            if (now - stat_t >= 5000000) {
-                double s = (now - stat_t) / 1e6;
-                ESP_LOGI(TAG, "%.1f fps shown, %d late", shown / s, late);
-                shown = late = 0;
-                stat_t = now;
-            }
+        if (s_quit || rc < 0) {
+            break;
         }
-        fclose(f);
-    } else {
-        char **names = NULL;
-        int nnames = 0;
-        if (list_seq_jpgs(s_play_path, &names, &nnames) != 0 || nnames == 0) {
-            ESP_LOGE(TAG, "no jpegs in %s", s_play_path);
-            free_seq(names, nnames);
-            goto out;
+
+        int delta = 1;
+        if (rc == 1 && s_skip != 0) {
+            delta = s_skip > 0 ? 1 : -1;
+            s_skip = 0;
+        } else {
+            // Natural EOF: start next clip from the beginning.
+            s_play_pos = 0;
         }
-        int i = 0;
-        while (!s_quit) {
-            while (s_paused && !s_quit) {
-                vTaskDelay(pdMS_TO_TICKS(50));
-                next = esp_timer_get_time();
-            }
-            if (s_quit) {
-                break;
-            }
-            char path[PATH_MAX_LEN];
-            snprintf(path, sizeof(path), "%s/%s", s_play_path, names[i]);
-            FILE *f = fopen(path, "rb");
-            size_t n = 0;
-            if (f) {
-                n = fread(s_jpg, 1, FRAME_MAX, f);
-                fclose(f);
-            }
-            if (n >= 4 && decode_blit(s_jpg, n)) {
-                shown++;
-            }
-            i++;
-            if (i >= nnames) {
-                i = 0;
-            }
-            int64_t now = esp_timer_get_time();
-            next += FRAME_US;
-            if (next - now >= 5000) {
-                vTaskDelay(pdMS_TO_TICKS((next - now) / 1000));
-            } else if (now - next > 100000) {
-                next = now;
-                late++;
-            } else {
-                taskYIELD();
-            }
+        if (s_nclips <= 0) {
+            break;
         }
-        free_seq(names, nnames);
+        int ni = s_play_idx + delta;
+        while (ni < 0) {
+            ni += s_nclips;
+        }
+        ni %= s_nclips;
+        apply_clip_index(ni);
+        s_resume_pos = 0;
+        save_resume(s_play_path, 0);
+        os_toast("%s", clip_basename(s_play_path));
+        next = esp_timer_get_time();
     }
 
-out:
     if (s_done) {
         xSemaphoreGive(s_done);
     }
@@ -475,10 +672,18 @@ static void start_clip(int idx)
     message("Loading…");
     lv_refr_now(NULL);
 
-    strlcpy(s_play_path, s_clips[idx].path, sizeof(s_play_path));
-    s_play_kind = s_clips[idx].kind;
+    apply_clip_index(idx);
+    s_resume_pos = 0;
+    if (s_saved_ok && s_saved_pos > 0 && !strcmp(s_saved_path, s_play_path)) {
+        s_resume_pos = s_saved_pos;
+        os_toast("Resuming…");
+    } else {
+        save_resume(s_play_path, 0);
+    }
+    s_play_pos = s_resume_pos;
     s_quit = false;
     s_paused = false;
+    s_skip = 0;
     s_back_to_list = false;
     play_video(true);
     if (s_root) {
@@ -503,7 +708,7 @@ static void start_clip(int idx)
         }
         return;
     }
-    os_toast("SELECT pause   CANCEL list");
+    os_toast("SELECT pause  LEFT/RIGHT skip  CANCEL list");
 #endif
 }
 
@@ -516,6 +721,7 @@ static void stop_play(bool wait)
     }
     s_quit = true;
     s_paused = false;
+    s_skip = 0;
     if (!wait) {
         s_back_to_list = true;
         return;
@@ -544,6 +750,7 @@ static void show_picker(void)
         message("No microSD card.\nInsert one with clips in /videos.");
         return;
     }
+    load_resume();
     scan_dir(VIDEOS_DIR);
     ESP_LOGI(TAG, "picker %d clips in %s", s_nclips, VIDEOS_DIR);
     if (!s_nclips) {
@@ -552,6 +759,10 @@ static void show_picker(void)
     }
     s_list = ui_list_create(s_root, 0, OS_ROOT_H - UI_HINT_H, clip_row, NULL);
     ui_list_set_count(s_list, s_nclips);
+    int sel = find_clip(s_saved_path);
+    if (sel >= 0) {
+        ui_list_select(s_list, sel);
+    }
     s_hint = ui_hint(s_root, LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT play   CANCEL exit");
 }
 
@@ -562,7 +773,12 @@ static void enter(lv_obj_t *root)
     s_done = NULL;
     s_quit = false;
     s_paused = false;
+    s_skip = 0;
     s_back_to_list = false;
+    s_play_idx = 0;
+    s_play_pos = 0;
+    s_resume_pos = 0;
+    s_play_path[0] = 0;
     show_picker();
 }
 
@@ -570,6 +786,10 @@ static void leave(void)
 {
     s_back_to_list = false;
     stop_play(true);
+    // Worker already saved on the way out; refresh cache if path known.
+    if (s_play_path[0]) {
+        save_resume(s_play_path, s_play_pos);
+    }
     free_bufs();
     s_root = NULL;
 }
@@ -579,11 +799,21 @@ static bool on_key(os_key_t key, bool repeat)
     if (s_task) {
         if (key == OS_KEY_SELECT && !repeat) {
             s_paused = !s_paused;
-            os_toast(s_paused ? "Paused" : "Playing");
+            if (s_paused) {
+                save_resume(s_play_path, s_play_pos);
+                os_toast("Paused");
+            } else {
+                os_toast("Playing");
+            }
+            return true;
+        }
+        if ((key == OS_KEY_LEFT || key == OS_KEY_RIGHT) && !repeat) {
+            s_skip = (key == OS_KEY_RIGHT) ? 1 : -1;
+            s_paused = false;
             return true;
         }
         if (key == OS_KEY_BACK && !repeat) {
-            stop_play(false);   // worker returns to picker
+            stop_play(false);   // worker returns to picker (saves resume)
             return true;
         }
         return true;    // swallow while playing (HOME still exits via OS)
