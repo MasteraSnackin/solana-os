@@ -524,7 +524,7 @@ static void show_info(int i)
     lv_obj_set_width(size_lbl, OS_ROOT_W - 20);
     lv_label_set_long_mode(size_lbl, LV_LABEL_LONG_MODE_WRAP);
 
-    snprintf(line, sizeof(line), "Path  %s", rel);
+    snprintf(line, sizeof(line), "Path  %.110s", rel);
     lv_obj_t *path_lbl = ui_label(s_scroll, &sol_mono_12, COL_DIM, line);
     lv_obj_set_width(path_lbl, OS_ROOT_W - 20);
     lv_label_set_long_mode(path_lbl, LV_LABEL_LONG_MODE_WRAP);
