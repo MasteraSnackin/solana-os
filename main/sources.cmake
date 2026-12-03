@@ -178,11 +178,7 @@ set(SOLANA_OS_SRCS
     apps/cannonball/cannonball_app.c
     apps/dopewars/dopewars_app.c
     apps/memory/memory_app.c
-    apps/arcade/arcade_app.c
-    apps/arcade/arcade_sd.c
-    apps/arcade/arcade_galaga.c
-    apps/arcade/arcade_pacman.c
-    apps/arcade/arcade_dkong.c
+    # bisect: Arcade/Galagino out — arcade_*.c omitted
     lua/lua_host.c
     lua/lua_ui.c
     lua/lua_sys.c
