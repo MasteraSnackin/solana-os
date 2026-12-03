@@ -8,7 +8,6 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #ifndef SOLANA_OS_EMULATOR
-#include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
 #endif
 #include "esp_timer.h"
@@ -40,6 +39,15 @@ static const char *TAG = "os";
 #define STATUS_EVERY_MS     1000
 #define STATUS_PLAY_MS      5000    // battery only, while a ROM owns the chip
 #define BACK_HOLD_MS        REPEAT_DELAY_MS   // hold-CANCEL → quick switcher
+#define OS_TASK_STACK       6144
+#define OS_TASK_PRIO        4   // match safe tip 8ce31ec (772fbd6 had used 5 with PSRAM)
+// Contiguous internal hold so Wi-Fi/BLE allocs cannot fragment away the OS
+// stack. Slightly larger than the stack + TCB so create still fits.
+#define OS_BOOT_SRAM_HOLD   (OS_TASK_STACK + 1536)
+
+#ifndef SOLANA_OS_EMULATOR
+static void *s_boot_sram_hold;
+#endif
 
 typedef enum { EV_BUTTONS, EV_KEY, EV_LAUNCH, EV_SHOT, EV_CALL } ev_kind_t;
 typedef struct {
@@ -1052,6 +1060,21 @@ void os_splash_progress(int pct, const char *step)
     lvgl_port_unlock();
 }
 
+void os_reserve_boot_sram(void)
+{
+#ifndef SOLANA_OS_EMULATOR
+    if (s_boot_sram_hold) {
+        return;
+    }
+    s_boot_sram_hold = heap_caps_malloc(OS_BOOT_SRAM_HOLD, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!s_boot_sram_hold) {
+        ESP_LOGW(TAG, "boot SRAM hold failed (int free %u largest %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    }
+#endif
+}
+
 void os_start(void)
 {
     s_q = xQueueCreate(32, sizeof(os_event_t));
@@ -1077,18 +1100,14 @@ void os_start(void)
     if (bsp_buttons_start(on_buttons) != ESP_OK) {
         ESP_LOGE(TAG, "buttons unavailable; use the console 'key' command");
     }
-    // Keep-all arcade pack can leave internal SRAM too tight for a 6 KB
-    // stack after Wi-Fi (same class as snesemu IRAM starvation). Prefer
-    // PSRAM for the OS task stack so switch_to(launcher) still runs.
 #ifndef SOLANA_OS_EMULATOR
-    BaseType_t ok = xTaskCreateWithCaps(os_task, "os", 6144, NULL, 5, &s_task,
-                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (ok != pdPASS) {
-        ESP_LOGW(TAG, "os task PSRAM stack failed (int free %u largest %u); trying internal",
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-        ok = xTaskCreate(os_task, "os", 6144, NULL, 5, &s_task);
+    // Release the pre-Wi-Fi hold so the OS stack lands in internal SRAM.
+    // Do not use a PSRAM stack here: tip 772fbd6 did and BP26 CPU_LOCKUP'd.
+    if (s_boot_sram_hold) {
+        heap_caps_free(s_boot_sram_hold);
+        s_boot_sram_hold = NULL;
     }
+    BaseType_t ok = xTaskCreate(os_task, "os", OS_TASK_STACK, NULL, OS_TASK_PRIO, &s_task);
     if (ok != pdPASS) {
         ESP_LOGE(TAG, "os task create failed (int free %u largest %u)",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
@@ -1096,7 +1115,7 @@ void os_start(void)
         s_task = NULL;
     }
 #else
-    xTaskCreate(os_task, "os", 6144, NULL, 5, &s_task);
+    xTaskCreate(os_task, "os", OS_TASK_STACK, NULL, OS_TASK_PRIO, &s_task);
 #endif
 }
 

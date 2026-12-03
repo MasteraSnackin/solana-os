@@ -67,6 +67,9 @@ void app_main(void)
     }
     os_battery_init();  // the first reading, before anything asks for the battery
     os_splash_progress(28, "Power");
+    // Hold contiguous internal SRAM for the OS task before Wi-Fi/BLE carve it
+    // up (arcade-pack keep-all). Released in os_start(); never a PSRAM stack.
+    os_reserve_boot_sram();
     if (os_wifi_init() != ESP_OK) {
         ESP_LOGE(TAG, "wifi unavailable");
     }

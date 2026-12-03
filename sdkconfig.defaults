@@ -47,10 +47,6 @@ CONFIG_SPIRAM_USE_MALLOC=y
 # Keep-all emulators (GBA/SNES/NES/Doom/GB) place large BSS in PSRAM via
 # EXT_RAM_BSS_ATTR; without this they land in internal DRAM and overflow.
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
-# OS task + emu tasks may put stacks in PSRAM when internal SRAM is tight
-# (arcade-pack keep-all). Required for xTaskCreateWithCaps(..., MALLOC_CAP_SPIRAM).
-CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
-CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
 

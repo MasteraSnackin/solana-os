@@ -41,6 +41,10 @@ extern const os_app_t os_calibrate;     // hidden system app
 extern const os_app_t app_update;       // hidden: Settings > Software update (apps/update)
 
 void os_start(void);
+// Before Wi-Fi/BLE: hold a contiguous internal SRAM block for the OS task
+// stack so keep-all packs still create it after radio init. Released in
+// os_start(). Safe to call once; no-op on the emulator.
+void os_reserve_boot_sram(void);
 void os_splash(void);
 // Update the boot splash bar (0..100) and optional step label.
 void os_splash_progress(int pct, const char *step);
