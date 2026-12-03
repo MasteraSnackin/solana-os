@@ -174,7 +174,7 @@ set(SOLANA_OS_SRCS
     apps/ebook/ebook_zip.c
     apps/doom/doom_app.c
     apps/tyrian/tyrian_app.c
-    apps/cavestory/cavestory_app.c
+    # bisect: Cave Story out — apps/cavestory/cavestory_app.c and vendor omitted
     apps/cannonball/cannonball_app.c
     apps/dopewars/dopewars_app.c
     apps/memory/memory_app.c
