@@ -93,7 +93,13 @@ esp_err_t bsp_buttons_start(bsp_btn_cb_t cb)
 
     s_pressed = read_buttons();
     // Above OS (5) and LVGL (4): edge → queue stays snappy while the UI holds the lock.
-    xTaskCreate(button_task, "buttons", 2048, NULL, 6, NULL);    // an I2C read and a callback: ~600 B used
+    // Stack ~600 B used; 2048 leaves margin. Fail loudly — a silent pdFAIL leaves
+    // the launcher alive with a dead D-pad (seen on arcade-pack tip dff8ea8).
+    BaseType_t ok = xTaskCreate(button_task, "buttons", 2048, NULL, 6, NULL);
+    if (ok != pdPASS) {
+        ESP_LOGE(TAG, "buttons task create failed");
+        return ESP_ERR_NO_MEM;
+    }
     return ESP_OK;
 }
 
