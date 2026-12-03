@@ -1,0 +1,6 @@
+# Arcade pack keep-all tips (union onto launcher-themes-opt / 2.5.1 keep-all).
+# Never drop base apps; these four add native games only.
+origin/cursor/galagino-bp26-fd35
+origin/cursor/opentyrian-bp26-392d
+origin/cursor/cavestory-bp26-4cee
+origin/cursor/cannonball-bp26-60e1

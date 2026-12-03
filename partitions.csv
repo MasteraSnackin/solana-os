@@ -1,10 +1,16 @@
 # Solana OS, 16 MB flash. Two OTA slots so the badge can update itself later.
+# Arcade pack keep-all (Tyrian + Cave Story + Galagino Arcade + Cannonball):
+# each OTA slot grown from 0x400000 → 0x4A0000 (+640 KB); storage shrinks by
+# 1.25 MB total (0x7E0000 → 0x6A0000). Cannonball alone needed 0x420000; the
+# four-game union needs more. Changing this table requires rewriting the
+# partition table (full flash of bootloader+table+app), not app-flash / OTA.
+# Prefer preserving NVS: flash partition table + app without erase-all.
 # Name,     Type, SubType,  Offset,   Size
 nvs,        data, nvs,      0x9000,   0x6000
 otadata,    data, ota,      0xF000,   0x2000
 phy_init,   data, phy,      0x11000,  0x1000
-ota_0,      app,  ota_0,    0x20000,  0x400000
-ota_1,      app,  ota_1,    0x420000, 0x400000
+ota_0,      app,  ota_0,    0x20000,  0x4A0000
+ota_1,      app,  ota_1,    0x4C0000, 0x4A0000
 # storage: used raw (no file system) for store apps' compiled code, run in
 # place (main/lua/lua_xip.c). The type stays as shipped: OTA can't change it.
-storage,    data, fat,      0x820000, 0x7E0000
+storage,    data, fat,      0x960000, 0x6A0000

@@ -43,7 +43,7 @@ void P_SpawnMapThing (mapthing_t*	mthing);
 // P_SetMobjState
 // Returns true if the mobj is still present.
 //
-int test;
+/* was unused global `test` — removed to avoid clash with Cannonball YM2151 */
 
 doom_boolean
 P_SetMobjState

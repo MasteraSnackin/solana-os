@@ -84,17 +84,46 @@ set(SOLANA_OS_WAMR_AOT_SRCS
 )
 
 set(SOLANA_OS_SRCS
-    core/os.c core/launcher.c core/launcher_prefs.c core/calibrate.c core/ui.c core/os_cloud.c core/os_settings.c core/os_wifi_boot.c
-    core/os_mesh.c core/os_bridge.c core/os_api.c core/os_socket.c core/os_data.c core/os_cmd.c core/os_ota.c
-    core/os_battery.c core/battery_calc.c                                                  # one battery reading (2.4.0)
+    
+    core/os.c
+    core/launcher.c
+    core/launcher_prefs.c
+    core/calibrate.c
+    core/ui.c
+    core/os_cloud.c
+    core/os_settings.c
+    core/os_wifi_boot.c
+    core/os_mesh.c
+    core/os_bridge.c
+    core/os_api.c
+    core/os_socket.c
+    core/os_data.c
+    core/os_cmd.c
+    core/os_ota.c
+    core/os_battery.c
+    core/battery_calc.c
     core/ed25519.c
-    core/os_service.c core/os_service_test.c game/services.c apps/services/services_app.c   # background services (2.3.0)
-    game/mailbox.c apps/mailbox/mailbox_app.c lua/lua_mail.c                               # Mailbox (2.3.0)
-    game/gossip.c game/gossip_genome.c lua/lua_gossip.c                                  # Gossip, the node service (2.4.0, fw-node)
-    game/gossip_role.c lua/lua_gossip_role.c                                             # Gossip roles (2.4.0, fw-roles)
-    game/gossip_role_app.c game/gossip_role_boss.c                                       # Gossip roles: claims, bids, cures; the fight (fw-roles)
-    game/collab.c apps/collab/collab_app.c          # Collaborator (2.3.0)
-    game/game.c game/xdex.c game/trade.c game/quests.c game/beacon.c
+    core/os_service.c
+    core/os_service_test.c
+    game/services.c
+    apps/services/services_app.c
+    game/mailbox.c
+    apps/mailbox/mailbox_app.c
+    lua/lua_mail.c
+    game/gossip.c
+    game/gossip_genome.c
+    lua/lua_gossip.c
+    game/gossip_role.c
+    lua/lua_gossip_role.c
+    game/gossip_role_app.c
+    game/gossip_role_boss.c
+    game/collab.c
+    apps/collab/collab_app.c
+    game/game.c
+    game/xdex.c
+    game/trade.c
+    game/quests.c
+    game/beacon.c
     apps/registry.c
     apps/wifi/wifi_app.c
     apps/scanner/scanner_app.c
@@ -106,7 +135,10 @@ set(SOLANA_OS_SRCS
     apps/wear_idle/wear_idle.c
     apps/wear_mode/wear_mode_app.c
     apps/tgclient/tgclient_app.c
-    apps/guide/guide_app.c apps/xdex/xdex_app.c apps/trade/trade_app.c apps/quests/quests_app.c
+    apps/guide/guide_app.c
+    apps/xdex/xdex_app.c
+    apps/trade/trade_app.c
+    apps/quests/quests_app.c
     apps/beacon/beacon_app.c
     apps/espnow/espnow_app.c
     apps/debug/debug_app.c
@@ -141,19 +173,54 @@ set(SOLANA_OS_SRCS
     apps/ebook/ebook_app.c
     apps/ebook/ebook_zip.c
     apps/doom/doom_app.c
+    apps/tyrian/tyrian_app.c
+    apps/cavestory/cavestory_app.c
+    apps/cannonball/cannonball_app.c
     apps/dopewars/dopewars_app.c
     apps/memory/memory_app.c
-    lua/lua_host.c lua/lua_ui.c lua/lua_sys.c lua/lua_net.c lua/lua_json.c lua/lua_pkg.c lua/lua_cmd.c
+    apps/arcade/arcade_app.c
+    apps/arcade/arcade_sd.c
+    apps/arcade/arcade_galaga.c
+    apps/arcade/arcade_pacman.c
+    apps/arcade/arcade_dkong.c
+    lua/lua_host.c
+    lua/lua_ui.c
+    lua/lua_sys.c
+    lua/lua_net.c
+    lua/lua_json.c
+    lua/lua_pkg.c
+    lua/lua_cmd.c
     lua/lua_fs.c
-    lua/lua_files.c lua/lua_install.c lua/lua_code.c lua/lua_ws.c lua/lua_img.c lua/lua_png.c lua/lua_gif.c lua/lua_meet.c
-    lua/lua_ble.c lua/lua_crypto.c lua/lua_wasm.c lua/lua_wasi.c lua/lua_wasm_port.c lua/lua_aot_trust.c
-    lua/lua_svc.c  # background services (2.3.0)
+    lua/lua_files.c
+    lua/lua_install.c
+    lua/lua_code.c
+    lua/lua_ws.c
+    lua/lua_img.c
+    lua/lua_png.c
+    lua/lua_gif.c
+    lua/lua_meet.c
+    lua/lua_ble.c
+    lua/lua_crypto.c
+    lua/lua_wasm.c
+    lua/lua_wasi.c
+    lua/lua_wasm_port.c
+    lua/lua_aot_trust.c
+    lua/lua_svc.c
     ${SOLANA_OS_LUA_VENDOR_SRCS}
     ${SOLANA_OS_WAMR_SRCS}
-    assets/sol_mono_12.c assets/sol_font_14.c assets/sol_font_20.c assets/sol_font_32.c
-    assets/sol_cyr_12.c assets/sol_cyr_14.c assets/sol_cyr_20.c assets/sol_cyr_32.c
-    assets/img_logomark_16.c assets/img_logomark_40.c assets/img_logomark_72.c
-    assets/img_foundation.c assets/img_foundation_black.c
+    assets/sol_mono_12.c
+    assets/sol_font_14.c
+    assets/sol_font_20.c
+    assets/sol_font_32.c
+    assets/sol_cyr_12.c
+    assets/sol_cyr_14.c
+    assets/sol_cyr_20.c
+    assets/sol_cyr_32.c
+    assets/img_logomark_16.c
+    assets/img_logomark_40.c
+    assets/img_logomark_72.c
+    assets/img_foundation.c
+    assets/img_foundation_black.c
 )
 
 set(SOLANA_OS_DEVICE_SRCS

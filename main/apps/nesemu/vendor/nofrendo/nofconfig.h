@@ -45,7 +45,9 @@ typedef struct config_s
    char *filename;
 } config_t;
 
-extern config_t config;
+/* Renamed from `config` to avoid clashing with Cannonball's Config config. */
+extern config_t nes_config;
+#define config nes_config
 
 #endif /* !_CONFIG_H_ */
 

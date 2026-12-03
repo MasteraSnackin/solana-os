@@ -399,8 +399,8 @@ static const char *read_string(const char *group, const char *key, const char *d
    return var->value;
 }
 
-/* interface */
-config_t config =
+/* interface (nes_config: avoid clash with Cannonball Config config) */
+config_t nes_config =
 {
    open_config,
    close_config,
