@@ -175,7 +175,7 @@ set(SOLANA_OS_SRCS
     apps/doom/doom_app.c
     apps/tyrian/tyrian_app.c
     apps/cavestory/cavestory_app.c
-    apps/cannonball/cannonball_app.c
+    # bisect: Cannonball out — apps/cannonball/cannonball_app.c and vendor omitted
     apps/dopewars/dopewars_app.c
     apps/memory/memory_app.c
     apps/arcade/arcade_app.c
