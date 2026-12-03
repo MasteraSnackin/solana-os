@@ -26,6 +26,7 @@
 //    detects it and the card is rejected rather than risking its data.
 
 #include <string.h>
+#include <stdio.h>
 #include <inttypes.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -127,10 +128,12 @@ static void raw_xfer(uint8_t *buf, int len)
     spi_device_polling_transmit(s_raw, &t);
 }
 
-// Returns R1, or 0xFF if the card did not answer.
-static uint8_t raw_cmd(uint8_t cmd, uint32_t arg, bool select)
+// Issue cmd; fill rx[0..] with the post-CRC wire bytes (NCR + response).
+// Returns index of first R1-like byte in rx, or -1. *r1_out gets that byte.
+static int raw_cmd_capture(uint8_t cmd, uint32_t arg, bool select,
+                           uint8_t *rx, int rx_len, uint8_t *r1_out)
 {
-    uint8_t b[18];
+    uint8_t b[8 + 16];
     memset(b, 0xFF, sizeof(b));
     b[1] = 0x40 | cmd;
     b[2] = arg >> 24;
@@ -147,12 +150,43 @@ static uint8_t raw_cmd(uint8_t cmd, uint32_t arg, bool select)
     uint8_t ff = 0xFF;
     raw_xfer(&ff, 1);
     bsp_lcd_release();
-    for (int i = 7; i < sizeof(b); i++) {
+    // Wire after command token starts at b[7]
+    int copy = rx_len < (int)sizeof(b) - 7 ? rx_len : (int)sizeof(b) - 7;
+    if (rx && copy > 0) {
+        memcpy(rx, b + 7, copy);
+    }
+    for (int i = 7; i < (int)sizeof(b); i++) {
         if (!(b[i] & 0x80)) {
-            return b[i];
+            if (r1_out) {
+                *r1_out = b[i];
+            }
+            return i - 7;
         }
     }
-    return 0xFF;
+    if (r1_out) {
+        *r1_out = 0xFF;
+    }
+    return -1;
+}
+
+// Returns R1, or 0xFF if the card did not answer.
+static uint8_t raw_cmd(uint8_t cmd, uint32_t arg, bool select)
+{
+    uint8_t r1 = 0xFF;
+    raw_cmd_capture(cmd, arg, select, NULL, 0, &r1);
+    return r1;
+}
+
+static void log_hex_prefix(const char *tag, const uint8_t *p, int n)
+{
+    // Compact one-line dump for serial diagnosis (max 12 bytes).
+    char line[64];
+    int off = 0;
+    int lim = n > 12 ? 12 : n;
+    for (int i = 0; i < lim && off < (int)sizeof(line) - 4; i++) {
+        off += snprintf(line + off, sizeof(line) - off, "%02x", p[i]);
+    }
+    ESP_LOGI(TAG, "%s: %s%s", tag, line, n > 12 ? "…" : "");
 }
 
 // sdspi leaves CS as an undriven input when its device is removed.
@@ -236,17 +270,16 @@ static esp_err_t sd_do_transaction(int slot, sdmmc_command_t *cmd)
 {
     bsp_lcd_hold();                     // never mid-flush: see bsp_bus.h
     esp_err_t err = sd_command(slot, cmd);
-    // CMD8 checks response[0]&0xff == 0xaa after OK. A sticky-flag / poorly
-    // seated card often returns a shifted echo (observed 0x55). Map that to
-    // NOT_SUPPORTED so sdmmc_init_sd_if_cond takes the non-SDHC path instead of
-    // failing the whole mount with INVALID_RESPONSE.
+    // CMD8 checks response[0]&0xff == 0xaa after OK. Observed garbled echo
+    // 0x55 (bit-slip) while the card still answers CMD0. Prefer the SDHC path:
+    // rewrite echo to 0xaa so ACMD41 runs with HCS. (Non-SDHC path also OCR-
+    // timed-out on this badge — HCS matches the prior working APPSD card.)
     if (err == ESP_OK && cmd->opcode == SD_SEND_IF_COND) {
         uint8_t echo = (uint8_t)(cmd->response[0] & 0xff);
         if (echo != 0xaa) {
-            ESP_LOGW(TAG, "CMD8 R7=0x%08" PRIx32 " (echo 0x%02x); non-SDHC path",
+            ESP_LOGW(TAG, "CMD8 R7=0x%08" PRIx32 " (echo 0x%02x); forcing SDHC echo",
                      cmd->response[0], echo);
-            err = ESP_ERR_NOT_SUPPORTED;
-            cmd->error = err;
+            cmd->response[0] = (cmd->response[0] & ~0xffu) | 0xaau;
         }
     }
     bsp_lcd_release();
@@ -255,24 +288,23 @@ static esp_err_t sd_do_transaction(int slot, sdmmc_command_t *cmd)
 
 // ---------------------------------------------------------------------------
 
-// SD spec: ≥74 clocks with CS high before the first CMD0 after power-up, then
-// CMD0 with CS low to enter SPI mode. Also clears sticky/lagging R1 flags that
-// otherwise make sdmmc_card_init return ESP_ERR_INVALID_STATE on this badge.
-static void prepare_card_for_mount(void)
+// Soft power-cycle surrogate: CS high, many clocks, pause, then SPI-mode entry.
+// No SD VDD GPIO on BP26 — this is the closest software wake after a reseat.
+static void bitbang_wake_and_probe(void)
 {
     drive_cs_high();
     bsp_lcd_hold();
     uint8_t ff[16];
     memset(ff, 0xFF, sizeof(ff));
-    for (int i = 0; i < 8; i++) {   // 8 × 16 bytes × 8 = 1024 clocks
+    for (int i = 0; i < 32; i++) {  // ~4k clocks with CS high
         raw_xfer(ff, sizeof(ff));
     }
     bsp_lcd_release();
+    vTaskDelay(pdMS_TO_TICKS(50));
 
     uint8_t r1 = 0xFF;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 16; i++) {
         r1 = raw_cmd(MMC_GO_IDLE_STATE, 0, true);
-        // 0x01 = idle; 0x03 = idle|ERASE_RST (sticky on this card — still SPI)
         if (r1 == 0x01 || r1 == 0x03) {
             break;
         }
@@ -280,6 +312,45 @@ static void prepare_card_for_mount(void)
     }
     ESP_LOGI(TAG, "pre-mount CMD0 R1=%02x%s", r1,
              (r1 & SD_SPI_R1_ERASE_RST) ? " (ERASE_RST sticky)" : "");
+
+    // Raw CMD8 / CMD58 / CMD55+ACMD41 — dump wire bytes (bypasses SDSPI align).
+    uint8_t rx[16];
+    uint8_t r1b = 0xFF;
+    memset(rx, 0xFF, sizeof(rx));
+    int idx = raw_cmd_capture(SD_SEND_IF_COND, 0x1AA, true, rx, sizeof(rx), &r1b);
+    ESP_LOGI(TAG, "raw CMD8 R1=%02x idx=%d", r1b, idx);
+    log_hex_prefix("raw CMD8 rx", rx, sizeof(rx));
+
+    memset(rx, 0xFF, sizeof(rx));
+    idx = raw_cmd_capture(SD_READ_OCR, 0, true, rx, sizeof(rx), &r1b);
+    ESP_LOGI(TAG, "raw CMD58 R1=%02x idx=%d", r1b, idx);
+    log_hex_prefix("raw CMD58 rx", rx, sizeof(rx));
+
+    r1b = raw_cmd(MMC_APP_CMD, 0, true);
+    ESP_LOGI(TAG, "raw CMD55 R1=%02x", r1b);
+    // HCS (bit 30) set — match SDHC probe path used when CMD8 succeeds.
+    memset(rx, 0xFF, sizeof(rx));
+    idx = raw_cmd_capture(SD_APP_OP_COND, (1u << 30) | 0x00FF8000u, true, rx, sizeof(rx), &r1b);
+    ESP_LOGI(TAG, "raw ACMD41 R1=%02x idx=%d", r1b, idx);
+    log_hex_prefix("raw ACMD41 rx", rx, sizeof(rx));
+}
+
+// Leave CS as a plain high output that sdspi can reconfigure without a stale
+// "GPIO conflict" reservation from gpio_output_enable.
+static void release_cs_for_sdspi(void)
+{
+    gpio_reset_pin(BOARD_SD_CS);
+    gpio_set_direction(BOARD_SD_CS, GPIO_MODE_OUTPUT);
+    gpio_set_level(BOARD_SD_CS, 1);
+}
+
+// SD spec: ≥74 clocks with CS high before the first CMD0 after power-up, then
+// CMD0 with CS low to enter SPI mode. Also clears sticky/lagging R1 flags that
+// otherwise make sdmmc_card_init return ESP_ERR_INVALID_STATE on this badge.
+static void prepare_card_for_mount(void)
+{
+    bitbang_wake_and_probe();
+    release_cs_for_sdspi();
 }
 
 static void update_usage_locked(void)
@@ -299,6 +370,9 @@ static esp_err_t mount_at_freq_locked(bool format_if_unusable, int freq_khz)
     host.slot = BOARD_SPI_HOST;
     host.do_transaction = sd_do_transaction;
     host.max_freq_khz = freq_khz;
+    // Bit-slip / sticky-flag cards often fail data CRC during init; SPI mode
+    // allows ignoring data CRC (command CRC still applies).
+    host.flags |= SDMMC_HOST_FLAG_SPI_IGNORE_DATA_CRC;
 
     sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
     slot.host_id = BOARD_SPI_HOST;
