@@ -55,6 +55,7 @@ static esp_err_t s_last_err;
 static uint64_t s_total_bytes, s_free_bytes;
 static int s_freq_khz;
 static uint8_t s_wake_r1 = 0xFF;        // last soft-wake CMD0 R1 (0xFF = no answer)
+static bool s_ocr_dead;                 // raw ACMD41 saw R1 but no OCR on MISO
 
 #define LOCK()   xSemaphoreTakeRecursive(s_lock, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGiveRecursive(s_lock)
@@ -345,6 +346,7 @@ static void soft_wake_spi_mode(void)
         uint8_t best_ocr[8];
         memset(best_ocr, 0xFF, sizeof(best_ocr));
         bool got_ocr = false;
+        s_ocr_dead = false;
         for (int attempt = 0; attempt < 8 && !got_ocr; attempt++) {
             memset(b, 0xFF, sizeof(b));
             b[1] = 0x40 | MMC_APP_CMD;
@@ -392,6 +394,7 @@ static void soft_wake_spi_mode(void)
         ESP_LOGI(TAG, "raw ACMD41 R1=%02x ocr=%02x%02x%02x%02x %s",
                  best_ocr[0], best_ocr[1], best_ocr[2], best_ocr[3], best_ocr[4],
                  got_ocr ? "(payload)" : "(no OCR on MISO)");
+        s_ocr_dead = !got_ocr && best_ocr[0] != 0xFF;
     }
 }
 
@@ -522,6 +525,12 @@ static esp_err_t mount_locked(bool format_if_unusable)
     // only delay boot.
     s_force_cmd8_sdhc = true;
     esp_err_t err = mount_at_freq_locked(format_if_unusable, preferred);
+    // If raw probe already proved OCR never appears on MISO, further clock
+    // steps only burn ~6 s each of ACMD41 timeout — skip them.
+    if (s_ocr_dead && err != ESP_OK) {
+        ESP_LOGW(TAG, "skipping clock ladder: raw ACMD41 has no OCR on MISO (badge SPI/socket)");
+        return err;
+    }
     if (err != ESP_OK && preferred > fallback &&
         s_state != BSP_SD_NO_CARD && s_state != BSP_SD_INCOMPATIBLE) {
         ESP_LOGW(TAG, "falling back to %d kHz after %s at %d kHz", fallback,
