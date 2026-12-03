@@ -1,10 +1,11 @@
+#include "esp_attr.h"
 
 #include <math.h>
 #include "nx.h"
 
 #include "trig.fdh"
 
-signed int sin_table[256];
+EXT_RAM_BSS_ATTR signed int sin_table[256];
 signed int tan_table[64];
 
 // converts from 0-256 scale to 0-360 scale, then from degrees to radians

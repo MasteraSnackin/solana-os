@@ -298,10 +298,10 @@ EXT_RAM_ATTR explosion_type explosions[MAX_EXPLOSIONS]; /* [1..ExplosionMax] */
 JE_integer explosionFollowAmountX, explosionFollowAmountY;
 
 /*Repeating Explosions*/
-rep_explosion_type rep_explosions[MAX_REPEATING_EXPLOSIONS]; /* [1..20] */
+EXT_RAM_ATTR rep_explosion_type rep_explosions[MAX_REPEATING_EXPLOSIONS]; /* [1..20] */
 
 /*SuperPixels*/
-superpixel_type superpixels[MAX_SUPERPIXELS]; /* [0..MaxSP] */
+EXT_RAM_ATTR superpixel_type superpixels[MAX_SUPERPIXELS]; /* [0..MaxSP] */
 unsigned int last_superpixel;
 
 /*Temporary Numbers*/

@@ -37,7 +37,7 @@ Uint16 lastmouse_x, lastmouse_y;
 JE_boolean mouse_pressed[3] = {false, false, false};
 Uint16 mouse_x, mouse_y;
 
-Uint8 keysactive[SDLK_LAST];
+EXT_RAM_ATTR Uint8 keysactive[SDLK_LAST];
 
 #ifdef NDEBUG
 bool input_grab_enabled = true;

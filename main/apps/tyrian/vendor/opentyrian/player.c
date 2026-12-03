@@ -18,7 +18,7 @@
  */
 #include "player.h"
 
-Player player[2];
+EXT_RAM_ATTR Player player[2];
 
 void calc_purple_balls_needed( Player *this_player )
 {

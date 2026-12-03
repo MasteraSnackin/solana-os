@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -236,7 +237,7 @@ bool profile_save(const char *pfname, struct Profile *file)
 // returns the filename for a save file given it's number
 const char *GetProfileName(int num)
 {
-   static char pfname_tmp[1024];
+   static EXT_RAM_BSS_ATTR char pfname_tmp[1024];
    char profile_name[1024];
    const char* save_dir = retro_get_save_dir();
 

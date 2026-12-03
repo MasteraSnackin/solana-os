@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 /*
  * Input for picoOutRun.
  *
@@ -12,7 +13,7 @@
 
 #include <cstring>
 
-Input input;
+EXT_RAM_BSS_ATTR Input input;
 
 void Input::init()
 {

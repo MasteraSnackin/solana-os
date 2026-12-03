@@ -44,7 +44,7 @@ inline void GETWAVEBYTE(stPXWave *wave, int& out)
 
 
 // the final sounds ready to play (after pxt_PrepareToPlay)
-static struct
+static EXT_RAM_BSS_ATTR struct
 {
    int16_t *buffer;
    int len;
@@ -52,7 +52,7 @@ static struct
    int channel;
 } sound_fx[256];
 
-static struct
+static EXT_RAM_BSS_ATTR struct
 {
 	uint8_t table[256];
 } wave[PXT_NO_MODELS];

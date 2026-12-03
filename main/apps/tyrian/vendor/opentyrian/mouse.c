@@ -34,7 +34,7 @@ JE_byte mouseCursor;
 JE_word mouseX, mouseY, mouseButton;
 JE_word mouseXB, mouseYB;
 
-JE_byte mouseGrabShape[24 * 28];                 /* [1..24*28] */
+EXT_RAM_ATTR JE_byte mouseGrabShape[24 * 28];                 /* [1..24*28] */
 
 void JE_drawShapeTypeOne( JE_word x, JE_word y, JE_byte *shape )
 {

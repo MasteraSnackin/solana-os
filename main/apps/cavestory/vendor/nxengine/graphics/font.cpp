@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 #include "LRSDL_video.h"
 #include "../nx.h"
 #include "font.h"
@@ -40,10 +41,10 @@ static bool rendering = true;
 static bool shrink_spaces = true;
 static int fontheight = 0;
 
-NXFont whitefont;
-NXFont greenfont;
-NXFont bluefont;		// used for "F3:Options" text on pause screen
-NXFont shadowfont;		// white letters w/ drop shadow
+EXT_RAM_BSS_ATTR NXFont whitefont;
+EXT_RAM_BSS_ATTR NXFont greenfont;
+EXT_RAM_BSS_ATTR NXFont bluefont;		// used for "F3:Options" text on pause screen
+EXT_RAM_BSS_ATTR NXFont shadowfont;		// white letters w/ drop shadow
 
 bool font_init(void)
 {

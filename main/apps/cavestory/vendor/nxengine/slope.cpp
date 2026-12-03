@@ -1,8 +1,9 @@
+#include "esp_attr.h"
 
 #include "nx.h"
 #include "slope.fdh"
 
-static SlopeTable slopetable[SLOPE_LAST+1];
+static EXT_RAM_BSS_ATTR SlopeTable slopetable[SLOPE_LAST+1];
 
 // creates the slope tables
 bool initslopetable(void)

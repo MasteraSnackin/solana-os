@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 /***************************************************************************
     Load OutRun ROM Set.
 
@@ -10,7 +11,7 @@
 #include "stdint.hpp"
 #include "roms.hpp"
 
-Roms roms;
+EXT_RAM_BSS_ATTR Roms roms;
 
 Roms::Roms()
 {

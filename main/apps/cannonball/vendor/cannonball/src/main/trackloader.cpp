@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 /***************************************************************************
     Track Loading Code.
 
@@ -48,7 +49,7 @@ static uint8_t STAGE_MAPPING_JAP[] =
     0x32, 0x23, 0x38, 0x22, 0x26, 0x00, 0x00, 0x00,  // Stage 5
 };
 
-TrackLoader trackloader;
+EXT_RAM_BSS_ATTR TrackLoader trackloader;
 
 TrackLoader::TrackLoader()
 {

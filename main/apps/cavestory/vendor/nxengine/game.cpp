@@ -38,7 +38,7 @@ EXT_RAM_BSS_ATTR Object *onscreen_objects[MAX_OBJECTS];
 int nOnscreenObjects;
 
 EXT_RAM_BSS_ATTR Game game;
-TextBox textbox;
+EXT_RAM_BSS_ATTR TextBox textbox;
 EXT_RAM_BSS_ATTR ObjProp objprop[OBJ_LAST];
 
 // init Game object: only called once during startup

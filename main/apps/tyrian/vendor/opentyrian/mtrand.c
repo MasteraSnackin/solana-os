@@ -49,7 +49,7 @@
 #define UPPER_MASK 0x80000000UL /* most significant w-r bits */
 #define LOWER_MASK 0x7fffffffUL /* least significant r bits */
 
-static unsigned long x[N];      /* the array for the state vector  */
+static EXT_RAM_ATTR unsigned long x[N];      /* the array for the state vector  */
 static unsigned long *p0, *p1, *pm;
 
 void mt_srand( unsigned long s )

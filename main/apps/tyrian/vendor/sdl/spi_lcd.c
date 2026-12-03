@@ -1,4 +1,5 @@
 // Solana OS / BP26: palette→RGB565 blit via bsp_lcd (replaces Gadget Workbench SPI LCD).
+#include "esp_attr.h"
 #include "spi_lcd.h"
 
 #include <string.h>
@@ -10,7 +11,7 @@
 
 static const char *TAG = "tyrian-lcd";
 
-int16_t lcdpal[256];
+EXT_RAM_BSS_ATTR int16_t lcdpal[256];
 
 static uint16_t *s_rgb;
 static const int VGA_W = 320;

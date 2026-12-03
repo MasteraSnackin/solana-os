@@ -110,7 +110,7 @@ typedef struct
 }
 Player;
 
-extern Player player[2];
+EXT_RAM_ATTR extern Player player[2];
 
 static inline bool all_players_dead( void )
 {

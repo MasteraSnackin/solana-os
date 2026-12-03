@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 /*
  * The behaviour behind port/frontend/config.hpp.
  *
@@ -12,7 +13,7 @@
 
 #include "engine/audio/commands.hpp"
 
-Config config;
+EXT_RAM_BSS_ATTR Config config;
 
 /* Transcribed from cannonball/src/main/frontend/config.cpp's constructor. The
  * three built-in tracks are added in code rather than loaded from config.xml,

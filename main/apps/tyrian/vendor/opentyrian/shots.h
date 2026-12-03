@@ -31,8 +31,8 @@ typedef struct {
 } PlayerShotDataType;
 
 #define MAX_PWEAPON     81 /* 81*/
-extern PlayerShotDataType playerShotData[MAX_PWEAPON + 1];
-extern JE_byte shotAvail[MAX_PWEAPON];
+EXT_RAM_ATTR extern PlayerShotDataType playerShotData[MAX_PWEAPON + 1];
+EXT_RAM_ATTR extern JE_byte shotAvail[MAX_PWEAPON];
 
 /** Used in the shop to show weapon previews. */
 void simulate_player_shots( void );

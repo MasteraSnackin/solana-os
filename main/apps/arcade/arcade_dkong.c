@@ -1,6 +1,7 @@
 // Original platform climb inspired by Donkey Kong — no franchise art.
 // Pocket-battle RGB565 field for the arcade host (ARCADE_FIELD_W×H).
 
+#include "esp_attr.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,10 +47,10 @@ static state_t s_st;
 static int s_score, s_best, s_lives, s_level, s_tick, s_spawn_cd;
 static int s_px, s_py, s_pvy;
 static bool s_on_ground, s_on_ladder, s_jumping, s_facing;
-static plat_t s_plat[MAX_PLAT];
-static lad_t s_lad[MAX_LAD];
+static EXT_RAM_BSS_ATTR plat_t s_plat[MAX_PLAT];
+static EXT_RAM_BSS_ATTR lad_t s_lad[MAX_LAD];
 static int s_nplat, s_nlad;
-static bar_t s_bar[MAX_BAR];
+static EXT_RAM_BSS_ATTR bar_t s_bar[MAX_BAR];
 static char s_hud[40], s_hint[48];
 static uint32_t s_rng;
 

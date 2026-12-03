@@ -167,7 +167,7 @@ void fade_palette( Palette colors, int steps, unsigned int first_color, unsigned
 	SDL_Surface *const surface = SDL_GetVideoSurface();
 	const uint bpp = surface->format->BitsPerPixel;
 	
-	static int diff[256][3];
+	static EXT_RAM_ATTR int diff[256][3];
 	init_step_fade_palette(diff, colors, first_color, last_color);
 	
 	for (; steps > 0; steps--)
@@ -190,7 +190,7 @@ void fade_solid( SDL_Color color, int steps, unsigned int first_color, unsigned 
 	SDL_Surface *const surface = SDL_GetVideoSurface();
 	const uint bpp = surface->format->BitsPerPixel;
 	
-	static int diff[256][3];
+	static EXT_RAM_ATTR int diff[256][3];
 	init_step_fade_solid(diff, color, first_color, last_color);
 	
 	for (; steps > 0; steps--)

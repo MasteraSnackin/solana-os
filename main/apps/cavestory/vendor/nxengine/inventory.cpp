@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 
 // the in-game inventory screen
 
@@ -11,7 +12,7 @@
 #define ITEMS_X			10
 #define ITEMS_Y			60
 
-static stInventory inv;
+static EXT_RAM_BSS_ATTR stInventory inv;
 
 // can't enter Inven if
 //  * script is running

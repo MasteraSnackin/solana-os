@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -20,7 +21,7 @@ int rfprintf(RFILE * stream, const char * format, ...);
 int64_t rfwrite(void const* buffer,
 		size_t elem_size, size_t elem_count, RFILE* stream);
 
-char g_dir[1024];
+EXT_RAM_BSS_ATTR char g_dir[1024];
 
 void retro_create_subpath_string(char *fname, size_t fname_size, const char * dir, const char * subdir, const char * filename)
 {

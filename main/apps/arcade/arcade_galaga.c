@@ -1,6 +1,7 @@
 // Original formation shooter inspired by Galaga — no franchise art.
 // Pocket-battle RGB565 field for the arcade host (ARCADE_FIELD_W×H).
 
+#include "esp_attr.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,8 +44,8 @@ static state_t s_st;
 static int s_score, s_best, s_lives, s_level;
 static int s_ship_x, s_ship_y;
 static int s_form_dx, s_form_step, s_tick, s_fire_cd, s_dive_cd;
-static alien_t s_al[MAX_ALIENS];
-static bullet_t s_pb[MAX_PBUL], s_ab[MAX_ABUL];
+static EXT_RAM_BSS_ATTR alien_t s_al[MAX_ALIENS];
+static EXT_RAM_BSS_ATTR bullet_t s_pb[MAX_PBUL], s_ab[MAX_ABUL];
 static char s_hud[40], s_hint[48];
 static uint32_t s_rng;
 

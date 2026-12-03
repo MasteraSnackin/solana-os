@@ -126,8 +126,8 @@ extern JE_byte fastPlay;
 extern JE_boolean pentiumMode;
 extern JE_byte gameSpeed;
 extern JE_byte processorType;
-extern JE_SaveFilesType saveFiles;
-extern JE_SaveGameTemp saveTemp;
+EXT_RAM_ATTR extern JE_SaveFilesType saveFiles;
+EXT_RAM_ATTR extern JE_SaveGameTemp saveTemp;
 extern JE_word editorLevel;
 
 extern Config opentyrian_config;

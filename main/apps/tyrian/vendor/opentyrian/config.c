@@ -212,8 +212,8 @@ JE_boolean pentiumMode;
 JE_byte    gameSpeed;
 JE_byte    processorType;  /* 1=386 2=486 3=Pentium Hyper */
 
-JE_SaveFilesType saveFiles; /*array[1..saveLevelnum] of savefiletype;*/
-JE_SaveGameTemp saveTemp;
+EXT_RAM_ATTR JE_SaveFilesType saveFiles; /*array[1..saveLevelnum] of savefiletype;*/
+EXT_RAM_ATTR JE_SaveGameTemp saveTemp;
 
 JE_word editorLevel;   /*Initial value 800*/
 

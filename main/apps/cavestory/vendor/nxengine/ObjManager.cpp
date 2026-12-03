@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 
 #include "nx.h"
 #include "common/llist.h"
@@ -5,7 +6,7 @@
 #include "ObjManager.fdh"
 
 static Object ZERO_OBJECT;
-static Player ZERO_PLAYER;
+static EXT_RAM_BSS_ATTR Player ZERO_PLAYER;
 
 Object *firstobject = NULL, *lastobject = NULL;
 Object *lowestobject = NULL, *highestobject = NULL;

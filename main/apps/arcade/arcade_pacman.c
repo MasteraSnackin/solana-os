@@ -1,6 +1,7 @@
 // Original maze chase inspired by Pac-Man — no franchise art.
 // Pocket-battle RGB565 field for the arcade host (ARCADE_FIELD_W×H).
 
+#include "esp_attr.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,8 +39,8 @@ typedef struct {
 static state_t s_st;
 static int s_score, s_best, s_lives, s_dots, s_power, s_tick, s_scatter;
 static actor_t s_pl;
-static actor_t s_gh[GHOST_N];
-static uint8_t s_map[MH][MW]; /* 0 empty, 1 wall, 2 dot, 3 power */
+static EXT_RAM_BSS_ATTR actor_t s_gh[GHOST_N];
+static EXT_RAM_BSS_ATTR uint8_t s_map[MH][MW]; /* 0 empty, 1 wall, 2 dot, 3 power */
 static char s_hud[40], s_hint[48];
 static uint32_t s_rng;
 
