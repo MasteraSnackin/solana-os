@@ -168,9 +168,64 @@ set(SOLANA_OS_DOOM_SRCS
     ${SOLANA_OS_DOOM_VENDOR}/z_zone.c
 )
 
+# Cannonball (OutRun). ESP-IDF only; cannonball_app.c stubs the core on the
+# web emulator. Sound muted. ROMs packed from SD into PSRAM (no copyrighted
+# assets in the tree). Vendor is the pico-outrun SDL-free subset of djyt/cannonball.
+set(SOLANA_OS_CANNONBALL_VENDOR ${CMAKE_CURRENT_LIST_DIR}/apps/cannonball/vendor/cannonball/src/main)
+set(SOLANA_OS_CANNONBALL_PORT ${CMAKE_CURRENT_LIST_DIR}/apps/cannonball/port)
+# Reduced/muted mode: port/osound_stub.cpp replaces engine/audio + hwaudio
+# (YM2151 LUTs alone were ~70 KB and pushed the keep-all image past 4 MB OTA).
+set(SOLANA_OS_CANNONBALL_SRCS
+    apps/cannonball/cannonball_host.cpp
+    apps/cannonball/cannonball_solana.cpp
+    apps/cannonball/port/alloc.cpp
+    apps/cannonball/port/audio.cpp
+    apps/cannonball/port/config.cpp
+    apps/cannonball/port/glue.cpp
+    apps/cannonball/port/input.cpp
+    apps/cannonball/port/osound_stub.cpp
+    apps/cannonball/port/outrun_data.c
+    apps/cannonball/port/outrun_pack.c
+    apps/cannonball/port/outrun_sdload.cpp
+    apps/cannonball/port/render.cpp
+    apps/cannonball/port/romloader.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/oanimseq.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/oattractai.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/obonus.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/ocrash.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/oferrari.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/ohiscore.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/ohud.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/oinitengine.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/oinputs.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/olevelobjs.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/ologo.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/omap.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/omusic.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/ooutputs.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/opalette.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/oroad.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/osmoke.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/osprite.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/osprites.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/ostats.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/otiles.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/otraffic.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/outils.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/engine/outrun.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/hwvideo/hwroad.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/hwvideo/hwsprites.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/hwvideo/hwtiles.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/video.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/roms.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/trackloader.cpp
+    ${SOLANA_OS_CANNONBALL_VENDOR}/utils.cpp
+)
+
 idf_component_register(
     SRCS ${SOLANA_OS_SRCS} ${SOLANA_OS_DEVICE_SRCS} ${SOLANA_OS_WAMR_AOT_SRCS}
          ${SOLANA_OS_GBA_SRCS} ${SOLANA_OS_SNES_SRCS} ${SOLANA_OS_NES_SRCS} ${SOLANA_OS_DOOM_SRCS}
+         ${SOLANA_OS_CANNONBALL_SRCS}
     INCLUDE_DIRS "."
     PRIV_INCLUDE_DIRS ${SOLANA_OS_WAMR_INCLUDE_DIRS}
     PRIV_REQUIRES bsp nvs_flash esp_wifi esp_netif esp_event console esp_timer mbedtls
@@ -195,7 +250,7 @@ set_property(SOURCE ${SOLANA_OS_GBA_SRCS} APPEND PROPERTY INCLUDE_DIRECTORIES
 # Size: stock 2.5.1 already ships WAMR; keep-all emulators must fit the 4 MB
 # OTA slot. Prefer -Os over -O3 for vendor cores (flash), keep playable speed.
 set_property(SOURCE ${SOLANA_OS_GBA_SRCS} APPEND PROPERTY COMPILE_OPTIONS
-    -Os -fno-exceptions -fno-rtti -Wno-error
+    -Oz -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wno-error
     -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable
     -Wno-sign-compare -Wno-implicit-fallthrough -Wno-maybe-uninitialized
     -Wno-type-limits -Wno-missing-field-initializers -Wno-format
@@ -244,6 +299,20 @@ set_property(SOURCE ${SOLANA_OS_DOOM_SRCS} APPEND PROPERTY COMPILE_OPTIONS
     -Wno-char-subscripts -Wno-attributes -Wno-absolute-value
     -Wno-stringop-truncation -Wno-stringop-overflow
     -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200)
+
+# port/ must precede vendor so sdl2/, frontend/, directx/ shadows win.
+set_property(SOURCE ${SOLANA_OS_CANNONBALL_SRCS} APPEND PROPERTY INCLUDE_DIRECTORIES
+    ${CMAKE_CURRENT_LIST_DIR}/apps/cannonball
+    ${SOLANA_OS_CANNONBALL_PORT}
+    ${SOLANA_OS_CANNONBALL_VENDOR})
+set_property(SOURCE ${SOLANA_OS_CANNONBALL_SRCS} APPEND PROPERTY COMPILE_OPTIONS
+    -Oz -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wno-error
+    -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable
+    -Wno-sign-compare -Wno-implicit-fallthrough -Wno-maybe-uninitialized
+    -Wno-type-limits -Wno-missing-field-initializers -Wno-format
+    -Wno-deprecated-copy -Wno-reorder -Wno-class-memaccess
+    -DOUTRUN_GFX_IN_FLASH=1
+    -DCANNONBALL_MUTE=1)
 
 # Walnut-CGB CPU/PPU: keep -O2 (not -O3) for flash; IRAM hot paths stay.
 set_property(SOURCE apps/gbemu/walnut_cgb_cpu.c APPEND PROPERTY COMPILE_OPTIONS

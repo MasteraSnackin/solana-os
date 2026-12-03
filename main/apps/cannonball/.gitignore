@@ -1,0 +1,9 @@
+# Never commit OutRun ROM dumps or packed data images
+/roms/
+*.zip
+outrun-data*
+/epr-*
+/mpr-*
+/opr-*
+# Loose dumps under this app dir (not res/)
+/*.bin
