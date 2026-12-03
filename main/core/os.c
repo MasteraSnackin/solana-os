@@ -41,16 +41,16 @@ static const char *TAG = "os";
 #define BACK_HOLD_MS        REPEAT_DELAY_MS   // hold-CANCEL → quick switcher
 #define OS_TASK_STACK       6144
 #define OS_TASK_PRIO        4   // match safe tip 8ce31ec (772fbd6 had used 5 with PSRAM)
-#define OS_BTN_TASK_STACK   2048  // matches bsp_buttons.c; ~600 B used
-// Contiguous internal hold so Wi-Fi/BLE cannot fragment away the OS *and*
-// buttons stacks. Tip dff8ea8 held only OS_TASK+1.5K: after os_task create
-// the largest free block was <2 KB and buttons xTaskCreate failed — launcher
-// lived, D-pad died. Size for both stacks + TCB slack.
-#define OS_BOOT_SRAM_HOLD   (OS_TASK_STACK + OS_BTN_TASK_STACK + 2048)
+// Contiguous internal hold so Wi-Fi/BLE allocs cannot fragment away the OS
+// stack. Slightly larger than the stack + TCB so create still fits.
+// Buttons are started earlier via os_buttons_boot() — do not fold their
+// stack into this hold (that starved I2C at os_start on keep-all).
+#define OS_BOOT_SRAM_HOLD   (OS_TASK_STACK + 1536)
 
 #ifndef SOLANA_OS_EMULATOR
 static void *s_boot_sram_hold;
 #endif
+static bool s_buttons_up;
 
 typedef enum { EV_BUTTONS, EV_KEY, EV_LAUNCH, EV_SHOT, EV_CALL } ev_kind_t;
 typedef struct {
@@ -1063,6 +1063,26 @@ void os_splash_progress(int pct, const char *step)
     lvgl_port_unlock();
 }
 
+void os_buttons_boot(void)
+{
+    if (s_buttons_up) {
+        return;
+    }
+    if (!s_q) {
+        s_q = xQueueCreate(32, sizeof(os_event_t));
+    }
+    os_keys_load();
+#ifndef SOLANA_OS_EMULATOR
+    // Must run before Wi-Fi / boot SRAM hold: post-radio keep-all has no room
+    // for i2c_new_master_bus + the buttons task (see dff8ea8 D-pad death).
+    if (bsp_buttons_start(on_buttons) != ESP_OK) {
+        ESP_LOGE(TAG, "buttons unavailable; use the console 'key' command");
+        return;
+    }
+#endif
+    s_buttons_up = true;
+}
+
 void os_reserve_boot_sram(void)
 {
 #ifndef SOLANA_OS_EMULATOR
@@ -1080,8 +1100,12 @@ void os_reserve_boot_sram(void)
 
 void os_start(void)
 {
-    s_q = xQueueCreate(32, sizeof(os_event_t));
-    os_keys_load();
+    if (!s_q) {
+        s_q = xQueueCreate(32, sizeof(os_event_t));
+    }
+    if (!s_buttons_up) {
+        os_keys_load();
+    }
 
     lvgl_port_lock(0);
     lv_display_add_event_cb(lv_display_get_default(), capture_done, LV_EVENT_REFR_READY, NULL);
@@ -1101,10 +1125,7 @@ void os_start(void)
     lvgl_port_unlock();
 
 #ifndef SOLANA_OS_EMULATOR
-    // Release the pre-Wi-Fi hold *before* the buttons task. Tip dff8ea8 kept the
-    // hold across bsp_buttons_start(); under arcade-pack DRAM pressure the 2 KB
-    // buttons stack silently failed to create (xTaskCreate unchecked) while the
-    // OS task still fit after the free — launcher booted, D-pad selected nothing.
+    // Release the pre-Wi-Fi hold so the OS stack lands in internal SRAM.
     // Do not use a PSRAM OS stack here: tip 772fbd6 did and BP26 CPU_LOCKUP'd.
     if (s_boot_sram_hold) {
         heap_caps_free(s_boot_sram_hold);
@@ -1120,9 +1141,9 @@ void os_start(void)
 #else
     xTaskCreate(os_task, "os", OS_TASK_STACK, NULL, OS_TASK_PRIO, &s_task);
 #endif
-    // After OS task claims the reserved contiguous SRAM, start the expander poll.
-    if (bsp_buttons_start(on_buttons) != ESP_OK) {
-        ESP_LOGE(TAG, "buttons unavailable; use the console 'key' command");
+    // Fallback if os_buttons_boot() was skipped (emulator / older callers).
+    if (!s_buttons_up) {
+        os_buttons_boot();
     }
 }
 

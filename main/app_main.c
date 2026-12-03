@@ -67,6 +67,9 @@ void app_main(void)
     }
     os_battery_init();  // the first reading, before anything asks for the battery
     os_splash_progress(28, "Power");
+    // Buttons before Wi-Fi: keep-all leaves too little contiguous DRAM after
+    // radio init for I2C + the buttons task (dff8ea8: launcher OK, D-pad dead).
+    os_buttons_boot();
     // Hold contiguous internal SRAM for the OS task before Wi-Fi/BLE carve it
     // up (arcade-pack keep-all). Released in os_start(); never a PSRAM stack.
     os_reserve_boot_sram();

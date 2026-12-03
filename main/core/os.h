@@ -41,6 +41,11 @@ extern const os_app_t os_calibrate;     // hidden system app
 extern const os_app_t app_update;       // hidden: Settings > Software update (apps/update)
 
 void os_start(void);
+// Before Wi-Fi/BLE (and before os_reserve_boot_sram): start the TCA9534
+// button poll while internal SRAM still has room. Arcade-pack tip dff8ea8
+// left too little contiguous DRAM after radio init for I2C + the 2 KB
+// buttons task — launcher lived, D-pad died. Safe to call once.
+void os_buttons_boot(void);
 // Before Wi-Fi/BLE: hold a contiguous internal SRAM block for the OS task
 // stack so keep-all packs still create it after radio init. Released in
 // os_start(). Safe to call once; no-op on the emulator.
