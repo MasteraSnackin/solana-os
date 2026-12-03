@@ -37,16 +37,21 @@ CONFIG_FATFS_MAX_LFN=255
 # The app's startup brings it up (not the bootloader, so badges updated over
 # the air get it too) and adds it to the heap: malloc() puts blocks over 16 KB
 # there first, Wi-Fi and lwIP buffers and TLS (os_http.c) prefer it, and the
-# Lua host keeps an app's whole heap in it (lua_host.c). A chip without it
-# still boots, with the 1.x limits (IGNORE_NOTFOUND).
+# Lua host keeps an app's whole heap in it (lua_host.c). Arcade pack /
+# Tyrian NOINIT requires PSRAM at link time (see ALLOW_NOINIT below).
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM_SPEED_80M=y
-CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+# Arcade pack / Tyrian NOINIT needs PSRAM mapped at link time — do not ignore
+# missing SPIRAM (Kconfig: IGNORE_NOTFOUND conflicts with ALLOW_NOINIT).
+# CONFIG_SPIRAM_IGNORE_NOTFOUND is not set
 CONFIG_SPIRAM_USE_MALLOC=y
 # Keep-all emulators (GBA/SNES/NES/Doom/GB) place large BSS in PSRAM via
 # EXT_RAM_BSS_ATTR; without this they land in internal DRAM and overflow.
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# Tyrian large statics use EXT_RAM_NOINIT_ATTR (lazy zero in tyrian_core_boot).
+# Incompatible with SPIRAM_IGNORE_NOTFOUND — BP26 arcade pack requires PSRAM.
+CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC=y
 

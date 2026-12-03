@@ -1,4 +1,5 @@
 // Host around vendored OpenTyrian: soft-exit via longjmp, --no-sound argv.
+// Large vendor statics sit in PSRAM NOINIT; zero them here at launch only.
 
 #include <setjmp.h>
 #include <stdio.h>
@@ -7,6 +8,9 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#ifndef SOLANA_OS_EMULATOR
+#include "esp_attr.h"
+#endif
 
 #include "spi_lcd.h"
 #include "tyrian_host.h"
@@ -19,6 +23,22 @@ static volatile bool s_alive;
 static volatile bool s_quit_req;
 
 extern int opentyrian_main(int argc, char *argv[]);
+
+#ifndef SOLANA_OS_EMULATOR
+/* Linker symbols for EXT_RAM_NOINIT_ATTR (Tyrian large BSS). */
+extern uint8_t _ext_ram_noinit_start;
+extern uint8_t _ext_ram_noinit_end;
+
+static void tyrian_zero_noinit(void)
+{
+    size_t n = (size_t)(&_ext_ram_noinit_end - &_ext_ram_noinit_start);
+    if (n == 0) {
+        return;
+    }
+    ESP_LOGI(TAG, "lazy zero Tyrian PSRAM noinit (%u bytes)", (unsigned)n);
+    memset(&_ext_ram_noinit_start, 0, n);
+}
+#endif
 
 void tyrian_host_soft_exit(int code)
 {
@@ -60,6 +80,11 @@ bool tyrian_core_boot(void)
     tyrian_core_halt();
     s_quit_req = false;
     s_alive = false;
+
+#ifndef SOLANA_OS_EMULATOR
+    /* Defer vendor BSS init until the player actually launches Tyrian. */
+    tyrian_zero_noinit();
+#endif
 
     static char arg0[] = "opentyrian";
     static char arg_nosound[] = "--no-sound";

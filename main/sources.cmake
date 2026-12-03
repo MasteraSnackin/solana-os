@@ -173,7 +173,7 @@ set(SOLANA_OS_SRCS
     apps/ebook/ebook_app.c
     apps/ebook/ebook_zip.c
     apps/doom/doom_app.c
-    # bisect: Tyrian out — apps/tyrian/tyrian_app.c and vendor omitted
+    apps/tyrian/tyrian_app.c
     apps/cavestory/cavestory_app.c
     apps/cannonball/cannonball_app.c
     apps/dopewars/dopewars_app.c

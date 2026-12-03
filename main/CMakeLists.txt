@@ -444,12 +444,12 @@ set(SOLANA_OS_CANNONBALL_SRCS
 idf_component_register(
     SRCS ${SOLANA_OS_SRCS} ${SOLANA_OS_DEVICE_SRCS} ${SOLANA_OS_WAMR_AOT_SRCS}
          ${SOLANA_OS_GBA_SRCS} ${SOLANA_OS_SNES_SRCS} ${SOLANA_OS_NES_SRCS} ${SOLANA_OS_DOOM_SRCS}
-         # bisect: Tyrian out — omit ${SOLANA_OS_TYRIAN_SRCS}
-         ${SOLANA_OS_CAVESTORY_SRCS} ${SOLANA_OS_CANNONBALL_SRCS}
+         ${SOLANA_OS_TYRIAN_SRCS} ${SOLANA_OS_CAVESTORY_SRCS} ${SOLANA_OS_CANNONBALL_SRCS}
     INCLUDE_DIRS "."
     PRIV_INCLUDE_DIRS ${SOLANA_OS_WAMR_INCLUDE_DIRS}
     PRIV_REQUIRES bsp nvs_flash esp_wifi esp_netif esp_event console esp_timer mbedtls
-                  esp_app_format app_update esp_partition spi_flash fatfs vfs esp_http_client esp-tls tcp_transport lwip esp_driver_uart bt)
+                  esp_app_format app_update esp_partition spi_flash fatfs vfs esp_http_client esp-tls tcp_transport lwip esp_driver_uart bt
+    LDFRAGMENTS "apps/tyrian/tyrian.lf")
 
 # cJSON (espressif/cjson) parses mesh JSON with a depth cap of 16:
 # CONFIG_CJSON_NESTING_LIMIT in sdkconfig.defaults.
