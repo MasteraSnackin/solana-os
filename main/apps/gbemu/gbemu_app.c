@@ -687,16 +687,20 @@ static void show_picker(void)
     s_list = NULL;
     s_msg = s_hint = NULL;
     s_rom_count = 0;
-    /* Park Wi-Fi/BLE/mesh before the SD ROM scan so DMA buffers fit under keep-all DRAM pressure. */
+    /* Park radios only for the SD ROM scan so DMA buffers fit under keep-all
+     * DRAM pressure, then restore — prefs want Wi-Fi back on the ROM list.
+     * Play pauses again in start() / emu_task. */
     os_background_pause();
 
     bsp_sd_info_t in;
     bsp_sd_get_info(&in);
     if (in.state != BSP_SD_MOUNTED) {
+        os_background_unpause();
         message("No microSD card.\nInsert one with a .gb file in /roms.");
         return;
     }
     scan(ROMS_DIR);
+    os_background_unpause();
     if (!s_rom_count) {
         message("No ROM found.\nCopy a .gb or .gbc file to /roms on the card.");
         return;
