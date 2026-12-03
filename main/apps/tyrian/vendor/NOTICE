@@ -1,0 +1,4 @@
+OpenTyrian (GPLv2) — https://github.com/opentyrian/opentyrian
+ESP32 adaptations based on Gadget Workbench / jkirsons OpenTyrian ESP32 port:
+https://github.com/jkirsons/OpenTyrian
+Mini-SDL (zlib) portions from that port; video/input rewritten for Solana OS / BP26.

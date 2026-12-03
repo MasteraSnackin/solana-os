@@ -168,9 +168,75 @@ set(SOLANA_OS_DOOM_SRCS
     ${SOLANA_OS_DOOM_VENDOR}/z_zone.c
 )
 
+# OpenTyrian (Gadget Workbench ESP32 port lineage) + Solana mini-SDL.
+# ESP-IDF only; tyrian_app.c stubs on the web emulator. Sound muted (--no-sound).
+set(SOLANA_OS_TYRIAN_VENDOR ${CMAKE_CURRENT_LIST_DIR}/apps/tyrian/vendor/opentyrian)
+set(SOLANA_OS_TYRIAN_SDL ${CMAKE_CURRENT_LIST_DIR}/apps/tyrian/vendor/sdl)
+set(SOLANA_OS_TYRIAN_SRCS
+    apps/tyrian/tyrian_host.c
+    ${SOLANA_OS_TYRIAN_SDL}/SDL_audio.c
+    ${SOLANA_OS_TYRIAN_SDL}/SDL_event.c
+    ${SOLANA_OS_TYRIAN_SDL}/SDL_input.c
+    ${SOLANA_OS_TYRIAN_SDL}/SDL_system.c
+    ${SOLANA_OS_TYRIAN_SDL}/SDL_video.c
+    ${SOLANA_OS_TYRIAN_SDL}/spi_lcd.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/animlib.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/arg_parse.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/backgrnd.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/config.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/config_file.c
+    apps/tyrian/destruct_stub.c
+    apps/tyrian/jukebox_stub.c
+    apps/tyrian/lds_play_stub.c
+    apps/tyrian/opl_stub.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/editship.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/episodes.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/file.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/font.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/fonthand.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/game_menu.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/helptext.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/joystick.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/keyboard.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/loudness.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/lvllib.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/lvlmast.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/mainint.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/menus.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/mouse.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/mtrand.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/musmast.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/network.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/nortsong.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/nortvars.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/opentyr.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/palette.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/params.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/pcxload.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/pcxmast.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/picload.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/player.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/scroller.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/setup.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/shots.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/sizebuf.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/sndmast.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/sprite.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/starlib.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/std_support.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/tyrian2.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/varz.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/vga256d.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/vga_palette.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/video.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/video_scale.c
+    ${SOLANA_OS_TYRIAN_VENDOR}/xmas.c
+)
+
 idf_component_register(
     SRCS ${SOLANA_OS_SRCS} ${SOLANA_OS_DEVICE_SRCS} ${SOLANA_OS_WAMR_AOT_SRCS}
          ${SOLANA_OS_GBA_SRCS} ${SOLANA_OS_SNES_SRCS} ${SOLANA_OS_NES_SRCS} ${SOLANA_OS_DOOM_SRCS}
+         ${SOLANA_OS_TYRIAN_SRCS}
     INCLUDE_DIRS "."
     PRIV_INCLUDE_DIRS ${SOLANA_OS_WAMR_INCLUDE_DIRS}
     PRIV_REQUIRES bsp nvs_flash esp_wifi esp_netif esp_event console esp_timer mbedtls
@@ -244,6 +310,22 @@ set_property(SOURCE ${SOLANA_OS_DOOM_SRCS} APPEND PROPERTY COMPILE_OPTIONS
     -Wno-char-subscripts -Wno-attributes -Wno-absolute-value
     -Wno-stringop-truncation -Wno-stringop-overflow
     -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200)
+
+set_property(SOURCE ${SOLANA_OS_TYRIAN_SRCS} APPEND PROPERTY INCLUDE_DIRECTORIES
+    ${CMAKE_CURRENT_LIST_DIR}/apps/tyrian
+    ${SOLANA_OS_TYRIAN_VENDOR}
+    ${SOLANA_OS_TYRIAN_SDL})
+set_property(SOURCE ${SOLANA_OS_TYRIAN_SRCS} APPEND PROPERTY COMPILE_OPTIONS
+    -Os -Wno-error
+    -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable
+    -Wno-sign-compare -Wno-implicit-fallthrough -Wno-maybe-uninitialized
+    -Wno-type-limits -Wno-missing-field-initializers -Wno-format
+    -Wno-pointer-sign -Wno-strict-aliasing -Wno-old-style-declaration
+    -Wno-char-subscripts -Wno-attributes -Wno-absolute-value
+    -Wno-stringop-truncation -Wno-stringop-overflow -Wno-parentheses
+    -Dcolors=tyrian_colors -Dpars=tyrian_pars
+    -DlevelTimer=tyrian_levelTimer -DdetailLevel=tyrian_detailLevel
+    -include ${CMAKE_CURRENT_LIST_DIR}/apps/tyrian/tyrian_compat.h)
 
 # Walnut-CGB CPU/PPU: keep -O2 (not -O3) for flash; IRAM hot paths stay.
 set_property(SOURCE apps/gbemu/walnut_cgb_cpu.c APPEND PROPERTY COMPILE_OPTIONS
