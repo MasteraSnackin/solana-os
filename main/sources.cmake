@@ -143,6 +143,11 @@ set(SOLANA_OS_SRCS
     apps/doom/doom_app.c
     apps/dopewars/dopewars_app.c
     apps/memory/memory_app.c
+    apps/arcade/arcade_app.c
+    apps/arcade/arcade_sd.c
+    apps/arcade/arcade_galaga.c
+    apps/arcade/arcade_pacman.c
+    apps/arcade/arcade_dkong.c
     lua/lua_host.c lua/lua_ui.c lua/lua_sys.c lua/lua_net.c lua/lua_json.c lua/lua_pkg.c lua/lua_cmd.c
     lua/lua_fs.c
     lua/lua_files.c lua/lua_install.c lua/lua_code.c lua/lua_ws.c lua/lua_img.c lua/lua_png.c lua/lua_gif.c lua/lua_meet.c
