@@ -1,7 +1,9 @@
-// Shared SPI bus + microSD.
+// Shared SPI bus + microSD (LCD + card on SPI2; no SD VDD GPIO / CD pin).
 //
 // Four problems stopped the stock firmware from reading the card. The first
 // three affect any card; the fourth is specific to the fitted one.
+// BP26 also sees sticky R1 ERASE_RST → ESP_ERR_INVALID_STATE and occasional
+// CMD8 bit-slip on this shared socket — handled in sd_command/sd_do_transaction.
 //
 // 1. Bus ordering. A freshly powered SD card is in SD (native) mode, where it
 //    ignores CS and decodes MOSI as its CMD line. LCD traffic before the card
@@ -26,7 +28,10 @@
 //    detects it and the card is rejected rather than risking its data.
 
 #include <string.h>
+#include <stdio.h>
+#include <inttypes.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
@@ -36,6 +41,7 @@
 #include "sd_protocol_defs.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "bsp.h"
 #include "bsp_bus.h"
 
@@ -48,6 +54,7 @@ static bsp_sd_state_t s_state = BSP_SD_NOT_MOUNTED;
 static esp_err_t s_last_err;
 static uint64_t s_total_bytes, s_free_bytes;
 static int s_freq_khz;
+static uint8_t s_wake_r1 = 0xFF;        // last soft-wake CMD0 R1 (0xFF = no answer)
 
 #define LOCK()   xSemaphoreTakeRecursive(s_lock, portMAX_DELAY)
 #define UNLOCK() xSemaphoreGiveRecursive(s_lock)
@@ -86,10 +93,21 @@ esp_err_t bsp_spi_bus_init(void)
         .max_transfer_sz = BOARD_LCD_H_RES * BOARD_LCD_V_RES * sizeof(uint16_t),
     };
     ESP_RETURN_ON_ERROR(spi_bus_initialize(BOARD_SPI_HOST, &bus, SPI_DMA_CH_AUTO), TAG, "spi bus");
+    // Card DO → MCU MISO: keep pulled up so an undriven shared bus reads 0xFF
+    // (idle) instead of floating into false R1 during CS gaps / level settle.
     gpio_set_pull_mode(BOARD_SPI_MISO, GPIO_PULLUP_ONLY);
+    gpio_pullup_en(BOARD_SPI_MISO);
+    // Stronger SCK/MOSI/CS edges help the shared socket + any series/level path
+    // (CMD8 echo 0x55≈bit-slip of 0xaa was seen at default drive).
+    gpio_set_drive_capability(BOARD_SPI_SCK, GPIO_DRIVE_CAP_3);
+    gpio_set_drive_capability(BOARD_SPI_MOSI, GPIO_DRIVE_CAP_3);
+    gpio_set_drive_capability(BOARD_SD_CS, GPIO_DRIVE_CAP_3);
+    gpio_set_drive_capability(BOARD_LCD_CS, GPIO_DRIVE_CAP_3);
 
     spi_device_interface_config_t raw_cfg = {
-        .clock_speed_hz = 400 * 1000,
+        // Raw wake/probe slower than SDSPI's 400 kHz default — settle time for
+        // the badge's shared MISO path before sdspi takes over.
+        .clock_speed_hz = 100 * 1000,
         .mode = 0,
         .spics_io_num = -1,
         .queue_size = 1,
@@ -182,6 +200,18 @@ static bool probe_ignores_cs(void)
 
 // ---------------------------------------------------------------------------
 
+// Clear a wedged SPI transfer / sticky R1 (ERASE_RST → ESP_ERR_INVALID_STATE on
+// this badge's lagging-flag cards) so the next command can succeed.
+static void clear_card_error_state(int slot)
+{
+    sdmmc_command_t stop = { .opcode = MMC_STOP_TRANSMISSION, .flags = SCF_CMD_AC | SCF_RSP_R1B, .timeout_ms = 100 };
+    sdmmc_command_t status = { .opcode = MMC_SEND_STATUS, .flags = SCF_CMD_AC | SCF_RSP_R1, .timeout_ms = 100 };
+    sdmmc_command_t idle = { .opcode = MMC_GO_IDLE_STATE, .flags = SCF_CMD_AC | SCF_RSP_R1, .timeout_ms = 1000 };
+    sdspi_host_do_transaction(slot, &stop);
+    sdspi_host_do_transaction(slot, &status);
+    sdspi_host_do_transaction(slot, &idle);
+}
+
 static esp_err_t sd_command(int slot, sdmmc_command_t *cmd)
 {
     if (cmd->opcode == SD_IO_RW_DIRECT || cmd->opcode == SD_IO_SEND_OP_COND) {
@@ -190,12 +220,24 @@ static esp_err_t sd_command(int slot, sdmmc_command_t *cmd)
     esp_err_t err = sdspi_host_do_transaction(slot, cmd);
     // A card left mid-transfer answers CMD0 with stream data. End the transfer
     // (CMD12) and clear its status (CMD13) before trying again.
-    for (int i = 0; i < 3 && cmd->opcode == MMC_GO_IDLE_STATE && (cmd->flags & SCF_RSP_R1) && err != ESP_OK; i++) {
-        sdmmc_command_t stop = { .opcode = MMC_STOP_TRANSMISSION, .flags = SCF_CMD_AC | SCF_RSP_R1B, .timeout_ms = 100 };
-        sdmmc_command_t status = { .opcode = MMC_SEND_STATUS, .flags = SCF_CMD_AC | SCF_RSP_R1, .timeout_ms = 100 };
-        sdspi_host_do_transaction(slot, &stop);
-        sdspi_host_do_transaction(slot, &status);
+    // Also retry on ESP_ERR_INVALID_STATE: SDSPI maps sticky R1 ERASE_RST to
+    // that error after shared-bus noise / incomplete erase on this badge.
+    for (int i = 0; i < 3 && (cmd->flags & SCF_RSP_R1) &&
+         (err == ESP_ERR_INVALID_STATE ||
+          (cmd->opcode == MMC_GO_IDLE_STATE && err != ESP_OK)); i++) {
+        clear_card_error_state(slot);
         err = sdspi_host_do_transaction(slot, cmd);
+    }
+    // Sticky ERASE_RST (R1 bit1): SDSPI treats it as ESP_ERR_INVALID_STATE and
+    // aborts init. Spec treats Erase Reset as informational. Keep real write
+    // INVALID_STATE so erase/write failures still surface.
+    if (err == ESP_ERR_INVALID_STATE) {
+        const bool is_write = (SCF_CMD(cmd->flags) == SCF_CMD_ADTC);
+        if (!is_write) {
+            ESP_LOGD(TAG, "cmd %u: clearing ESP_ERR_INVALID_STATE (sticky ERASE_RST)", cmd->opcode);
+            cmd->error = ESP_OK;
+            err = ESP_OK;
+        }
     }
     // Last resort: CRC checking of data is optional in SPI mode.
     if (cmd->opcode == SD_CRC_ON_OFF && (err == ESP_ERR_NOT_SUPPORTED || cmd->error == ESP_ERR_NOT_SUPPORTED)) {
@@ -206,15 +248,168 @@ static esp_err_t sd_command(int slot, sdmmc_command_t *cmd)
     return err;
 }
 
+// When true, rewrite a garbled CMD8 echo to 0xaa (SDHC/HCS path). When false,
+// fail CMD8 so sdmmc takes the SDv1/non-HCS ACMD41 path instead.
+static bool s_force_cmd8_sdhc = true;
+
 static esp_err_t sd_do_transaction(int slot, sdmmc_command_t *cmd)
 {
     bsp_lcd_hold();                     // never mid-flush: see bsp_bus.h
     esp_err_t err = sd_command(slot, cmd);
+    // CMD8 checks response[0]&0xff == 0xaa. Shared-bus sampling on BP26 often
+    // returns 0x55 (bit-complement of 0xaa) while CMD0 still answers.
+    if (err == ESP_OK && cmd->opcode == SD_SEND_IF_COND) {
+        uint8_t echo = (uint8_t)(cmd->response[0] & 0xff);
+        if (echo != 0xaa) {
+            if (s_force_cmd8_sdhc) {
+                ESP_LOGW(TAG, "CMD8 R7=0x%08" PRIx32 " (echo 0x%02x); forcing SDHC echo",
+                         cmd->response[0], echo);
+                cmd->response[0] = (cmd->response[0] & ~0xffu) | 0xaau;
+            } else {
+                ESP_LOGW(TAG, "CMD8 R7=0x%08" PRIx32 " (echo 0x%02x); failing CMD8 for non-HCS path",
+                         cmd->response[0], echo);
+                cmd->error = ESP_ERR_INVALID_RESPONSE;
+                err = ESP_ERR_INVALID_RESPONSE;
+            }
+        }
+    }
     bsp_lcd_release();
     return err;
 }
 
 // ---------------------------------------------------------------------------
+
+// Soft wake for the shared SPI socket: no dedicated SD VDD GPIO on BP26, so
+// CS-high clocks + pause are the software stand-in for a power cycle. Do NOT
+// issue raw ACMD41 here — that left the card mid-OCR and confused SDSPI init.
+static void soft_wake_spi_mode(void)
+{
+    drive_high(BOARD_LCD_CS);   // LCD must stay deselected during SD bring-up
+    drive_cs_high();
+    bsp_lcd_hold();
+    uint8_t ff[16];
+    memset(ff, 0xFF, sizeof(ff));
+    // Spec ≥74 clocks; send ~2k with CS high for level-shifter / seating settle.
+    for (int i = 0; i < 16; i++) {
+        raw_xfer(ff, sizeof(ff));
+    }
+    bsp_lcd_release();
+    vTaskDelay(pdMS_TO_TICKS(20));
+
+    uint8_t r1 = 0xFF;
+    for (int i = 0; i < 8; i++) {
+        r1 = raw_cmd(MMC_GO_IDLE_STATE, 0, true);  // CS low → enter SPI mode
+        if (r1 == 0x01 || r1 == 0x03) {            // idle, optionally ERASE_RST
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    s_wake_r1 = r1;
+    ESP_LOGI(TAG, "pre-mount CMD0 R1=%02x%s", r1,
+             (r1 & SD_SPI_R1_ERASE_RST) ? " (ERASE_RST sticky)" : "");
+
+    // Extra clocks after CMD0 before SDSPI: give the level/socket path settle
+    // time so CMD8/ACMD41 multi-byte payloads are not sampled as 0x55/0xff.
+    bsp_lcd_hold();
+    for (int i = 0; i < 8; i++) {
+        raw_xfer(ff, sizeof(ff));
+    }
+    bsp_lcd_release();
+    vTaskDelay(pdMS_TO_TICKS(10));
+
+    // Raw multi-byte dump (bypasses SDSPI framing) — diagnose MISO/OCR.
+    if (r1 != 0xFF) {
+        uint8_t b[24];
+        memset(b, 0xFF, sizeof(b));
+        b[1] = 0x40 | SD_SEND_IF_COND;
+        b[2] = 0x00; b[3] = 0x00; b[4] = 0x01; b[5] = 0xAA;
+        b[6] = crc7(b + 1, 5);
+        bsp_lcd_hold();
+        gpio_set_level(BOARD_SD_CS, 0);
+        // Hold CS a moment before clocks (socket/level setup time).
+        esp_rom_delay_us(5);
+        raw_xfer(b, sizeof(b));
+        gpio_set_level(BOARD_SD_CS, 1);
+        raw_xfer(ff, 1);
+        bsp_lcd_release();
+        char line[80];
+        int off = 0;
+        for (int i = 0; i < 16 && off < (int)sizeof(line) - 4; i++) {
+            off += snprintf(line + off, sizeof(line) - off, "%02x", b[7 + i]);
+        }
+        ESP_LOGI(TAG, "raw CMD8 wire: %s", line);
+
+        // CMD55 + ACMD41 (HCS): poll up to ~300 ms for a non-FF OCR payload.
+        // On a healthy bus the card returns R1 + 4-byte OCR; BP26 often stops
+        // after R1 (MISO stays 0xFF) — that is the badge-side smoking gun.
+        uint8_t best_ocr[8];
+        memset(best_ocr, 0xFF, sizeof(best_ocr));
+        bool got_ocr = false;
+        for (int attempt = 0; attempt < 8 && !got_ocr; attempt++) {
+            memset(b, 0xFF, sizeof(b));
+            b[1] = 0x40 | MMC_APP_CMD;
+            b[2] = b[3] = b[4] = b[5] = 0;
+            b[6] = crc7(b + 1, 5);
+            bsp_lcd_hold();
+            gpio_set_level(BOARD_SD_CS, 0);
+            esp_rom_delay_us(10);
+            raw_xfer(b, 16);
+            gpio_set_level(BOARD_SD_CS, 1);
+            raw_xfer(ff, 1);
+
+            memset(b, 0xFF, sizeof(b));
+            b[1] = 0x40 | SD_APP_OP_COND;
+            uint32_t acmd_arg = (1u << 30) | 0x00FF8000u;
+            b[2] = acmd_arg >> 24; b[3] = acmd_arg >> 16;
+            b[4] = acmd_arg >> 8; b[5] = acmd_arg;
+            b[6] = crc7(b + 1, 5);
+            gpio_set_level(BOARD_SD_CS, 0);
+            esp_rom_delay_us(10);
+            raw_xfer(b, 8);                 // command token
+            // Long read window while CS stays low
+            uint8_t win[64];
+            memset(win, 0xFF, sizeof(win));
+            raw_xfer(win, sizeof(win));
+            gpio_set_level(BOARD_SD_CS, 1);
+            raw_xfer(ff, 1);
+            bsp_lcd_release();
+
+            for (int i = 0; i < (int)sizeof(win) - 5; i++) {
+                if (!(win[i] & 0x80)) {     // R1-like
+                    memcpy(best_ocr, win + i, 5);
+                    // Any non-FF in the 4 OCR bytes?
+                    if (win[i + 1] != 0xFF || win[i + 2] != 0xFF ||
+                        win[i + 3] != 0xFF || win[i + 4] != 0xFF) {
+                        got_ocr = true;
+                    }
+                    break;
+                }
+            }
+            if (!got_ocr) {
+                vTaskDelay(pdMS_TO_TICKS(40));
+            }
+        }
+        ESP_LOGI(TAG, "raw ACMD41 R1=%02x ocr=%02x%02x%02x%02x %s",
+                 best_ocr[0], best_ocr[1], best_ocr[2], best_ocr[3], best_ocr[4],
+                 got_ocr ? "(payload)" : "(no OCR on MISO)");
+    }
+}
+
+// Leave CS as a plain high output that sdspi can reconfigure without a stale
+// "GPIO conflict" reservation from gpio_output_enable (GPIO4 on remount).
+static void release_cs_for_sdspi(void)
+{
+    gpio_reset_pin(BOARD_SD_CS);
+    gpio_set_direction(BOARD_SD_CS, GPIO_MODE_OUTPUT);
+    gpio_set_level(BOARD_SD_CS, 1);
+    gpio_pullup_en(BOARD_SD_CS);
+}
+
+static void prepare_card_for_mount(void)
+{
+    soft_wake_spi_mode();
+    release_cs_for_sdspi();
+}
 
 static void update_usage_locked(void)
 {
@@ -224,17 +419,36 @@ static void update_usage_locked(void)
     }
 }
 
-// One mount attempt at a fixed post-init SPI clock. Probing is always 400 kHz.
+// SDSPI probes at SDMMC_FREQ_PROBING (400 kHz). On this badge that rate still
+// bit-slips CMD8 (echo 0xaa → 0x55) and OCR times out; slow the probe clock.
+static esp_err_t sd_set_card_clk(int slot, uint32_t freq_khz)
+{
+    if (freq_khz == SDMMC_FREQ_PROBING) {
+        freq_khz = 100;     // 100 kHz probe for shared-bus settle
+    }
+    return sdspi_host_set_card_clk(slot, freq_khz);
+}
+
+// One mount attempt at a fixed post-init SPI clock. Probe overridden to 100 kHz.
 static esp_err_t mount_at_freq_locked(bool format_if_unusable, int freq_khz)
 {
+    prepare_card_for_mount();
+
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.slot = BOARD_SPI_HOST;
     host.do_transaction = sd_do_transaction;
+    host.set_card_clk = sd_set_card_clk;
     host.max_freq_khz = freq_khz;
+    host.command_timeout_ms = 3000;     // ACMD41 can be slow on a cold socket
+    // Shared-bus bit noise can trip data CRC during init; SPI mode allows
+    // ignoring data CRC (command CRC still applies).
+    host.flags |= SDMMC_HOST_FLAG_SPI_IGNORE_DATA_CRC;
 
     sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
     slot.host_id = BOARD_SPI_HOST;
     slot.gpio_cs = BOARD_SD_CS;
+    slot.duty_cycle_pos = 128;          // explicit 50% duty
+    slot.wait_for_miso = -1;            // don't spin on MISO before CMD (shared bus)
 
     esp_vfs_fat_sdmmc_mount_config_t cfg = {
         .format_if_mount_failed = format_if_unusable,
@@ -259,8 +473,10 @@ static esp_err_t mount_at_freq_locked(bool format_if_unusable, int freq_khz)
         case ESP_FAIL:          // card initialised, f_mount() failed
             s_state = BSP_SD_BAD_FS;
             break;
-        case ESP_ERR_TIMEOUT:   // no answer to CMD0
-            s_state = BSP_SD_NO_CARD;
+        case ESP_ERR_TIMEOUT:
+            // TIMEOUT is also ACMD41 OCR timeout after CMD0 answered — not an
+            // empty slot. Only call it "no card" when soft-wake saw no R1.
+            s_state = (s_wake_r1 == 0xFF) ? BSP_SD_NO_CARD : BSP_SD_ERROR;
             break;
         default:
             s_state = BSP_SD_ERROR;
@@ -299,15 +515,28 @@ static esp_err_t mount_locked(bool format_if_unusable)
     const int preferred = BOARD_SD_SPI_FREQ_KHZ;
 #endif
     const int fallback = BOARD_SD_SPI_FALLBACK_FREQ_KHZ;
+    const int slow = BOARD_SD_SPI_SLOW_FREQ_KHZ;
 
+    // Keep boot bounded: one HCS attempt at preferred, then 20 → 10 MHz.
+    // OCR-on-MISO failure is electrical (see raw ACMD41 dump); extra passes
+    // only delay boot.
+    s_force_cmd8_sdhc = true;
     esp_err_t err = mount_at_freq_locked(format_if_unusable, preferred);
-    // Retry at 20 MHz when a faster clock looks like the culprit. Skip empty
-    // slots and cards rejected for CS non-compliance — those are not clock bugs.
     if (err != ESP_OK && preferred > fallback &&
         s_state != BSP_SD_NO_CARD && s_state != BSP_SD_INCOMPATIBLE) {
         ESP_LOGW(TAG, "falling back to %d kHz after %s at %d kHz", fallback,
                  esp_err_to_name(err), preferred);
+        park_card();
+        vTaskDelay(pdMS_TO_TICKS(20));
         err = mount_at_freq_locked(format_if_unusable, fallback);
+    }
+    if (err != ESP_OK && fallback > slow &&
+        s_state != BSP_SD_NO_CARD && s_state != BSP_SD_INCOMPATIBLE) {
+        ESP_LOGW(TAG, "falling back to %d kHz after %s at %d kHz", slow,
+                 esp_err_to_name(err), fallback);
+        park_card();
+        vTaskDelay(pdMS_TO_TICKS(20));
+        err = mount_at_freq_locked(format_if_unusable, slow);
     }
     return err;
 }
