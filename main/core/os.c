@@ -41,9 +41,12 @@ static const char *TAG = "os";
 #define BACK_HOLD_MS        REPEAT_DELAY_MS   // hold-CANCEL → quick switcher
 #define OS_TASK_STACK       6144
 #define OS_TASK_PRIO        4   // match safe tip 8ce31ec (772fbd6 had used 5 with PSRAM)
-// Contiguous internal hold so Wi-Fi/BLE allocs cannot fragment away the OS
-// stack. Slightly larger than the stack + TCB so create still fits.
-#define OS_BOOT_SRAM_HOLD   (OS_TASK_STACK + 1536)
+#define OS_BTN_TASK_STACK   2048  // matches bsp_buttons.c; ~600 B used
+// Contiguous internal hold so Wi-Fi/BLE cannot fragment away the OS *and*
+// buttons stacks. Tip dff8ea8 held only OS_TASK+1.5K: after os_task create
+// the largest free block was <2 KB and buttons xTaskCreate failed — launcher
+// lived, D-pad died. Size for both stacks + TCB slack.
+#define OS_BOOT_SRAM_HOLD   (OS_TASK_STACK + OS_BTN_TASK_STACK + 2048)
 
 #ifndef SOLANA_OS_EMULATOR
 static void *s_boot_sram_hold;
