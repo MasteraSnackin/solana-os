@@ -1,0 +1,6 @@
+NXEngine (Cave Story engine reimplementation)
+Upstream: https://github.com/libretro/nxengine-libretro
+Original NXEngine by Caitlin Shaw; libretro port by libretro contributors.
+License: GNU GPL v3 (see nxengine/LICENSE)
+Game data (Doukutsu freeware) is NOT included. Obtain the official freeware
+Cave Story release separately and place it on the microSD card.

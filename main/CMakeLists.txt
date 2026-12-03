@@ -168,9 +168,165 @@ set(SOLANA_OS_DOOM_SRCS
     ${SOLANA_OS_DOOM_VENDOR}/z_zone.c
 )
 
+set(SOLANA_OS_CAVESTORY_VENDOR ${CMAKE_CURRENT_LIST_DIR}/apps/cavestory/vendor/nxengine)
+set(SOLANA_OS_CAVESTORY_SRCS
+    apps/cavestory/cavestory_platform.cpp
+    apps/cavestory/sdl_blit_stubs.c
+    apps/cavestory/vendor/nxengine/sdl/SDL_error.c
+    apps/cavestory/vendor/nxengine/sdl/file/SDL_rwops.c
+    apps/cavestory/vendor/nxengine/sdl/video/SDL_blit.c
+    apps/cavestory/vendor/nxengine/sdl/video/SDL_blit_N.c
+    apps/cavestory/vendor/nxengine/sdl/video/SDL_bmp.c
+    apps/cavestory/vendor/nxengine/sdl/video/SDL_pixels.c
+    apps/cavestory/vendor/nxengine/sdl/video/SDL_surface.c
+    apps/cavestory/vendor/nxengine/ai/ai.cpp
+    apps/cavestory/vendor/nxengine/ai/balrog_common.cpp
+    apps/cavestory/vendor/nxengine/ai/IrregularBBox.cpp
+    apps/cavestory/vendor/nxengine/ai/almond/almond.cpp
+    apps/cavestory/vendor/nxengine/ai/boss/balfrog.cpp
+    apps/cavestory/vendor/nxengine/ai/boss/ballos.cpp
+    apps/cavestory/vendor/nxengine/ai/boss/core.cpp
+    apps/cavestory/vendor/nxengine/ai/boss/heavypress.cpp
+    apps/cavestory/vendor/nxengine/ai/boss/ironhead.cpp
+    apps/cavestory/vendor/nxengine/ai/boss/omega.cpp
+    apps/cavestory/vendor/nxengine/ai/boss/sisters.cpp
+    apps/cavestory/vendor/nxengine/ai/boss/undead_core.cpp
+    apps/cavestory/vendor/nxengine/ai/boss/x.cpp
+    apps/cavestory/vendor/nxengine/ai/egg/egg.cpp
+    apps/cavestory/vendor/nxengine/ai/egg/egg2.cpp
+    apps/cavestory/vendor/nxengine/ai/egg/igor.cpp
+    apps/cavestory/vendor/nxengine/ai/final_battle/balcony.cpp
+    apps/cavestory/vendor/nxengine/ai/final_battle/doctor.cpp
+    apps/cavestory/vendor/nxengine/ai/final_battle/doctor_common.cpp
+    apps/cavestory/vendor/nxengine/ai/final_battle/doctor_frenzied.cpp
+    apps/cavestory/vendor/nxengine/ai/final_battle/final_misc.cpp
+    apps/cavestory/vendor/nxengine/ai/final_battle/misery_finalbattle.cpp
+    apps/cavestory/vendor/nxengine/ai/final_battle/sidekicks.cpp
+    apps/cavestory/vendor/nxengine/ai/first_cave/first_cave.cpp
+    apps/cavestory/vendor/nxengine/ai/hell/ballos_misc.cpp
+    apps/cavestory/vendor/nxengine/ai/hell/ballos_priest.cpp
+    apps/cavestory/vendor/nxengine/ai/hell/hell.cpp
+    apps/cavestory/vendor/nxengine/ai/last_cave/last_cave.cpp
+    apps/cavestory/vendor/nxengine/ai/maze/balrog_boss_missiles.cpp
+    apps/cavestory/vendor/nxengine/ai/maze/critter_purple.cpp
+    apps/cavestory/vendor/nxengine/ai/maze/gaudi.cpp
+    apps/cavestory/vendor/nxengine/ai/maze/labyrinth_m.cpp
+    apps/cavestory/vendor/nxengine/ai/maze/pooh_black.cpp
+    apps/cavestory/vendor/nxengine/ai/maze/maze.cpp
+    apps/cavestory/vendor/nxengine/ai/npc/balrog.cpp
+    apps/cavestory/vendor/nxengine/ai/npc/curly.cpp
+    apps/cavestory/vendor/nxengine/ai/npc/curly_ai.cpp
+    apps/cavestory/vendor/nxengine/ai/npc/misery.cpp
+    apps/cavestory/vendor/nxengine/ai/npc/npcguest.cpp
+    apps/cavestory/vendor/nxengine/ai/npc/npcplayer.cpp
+    apps/cavestory/vendor/nxengine/ai/npc/npcregu.cpp
+    apps/cavestory/vendor/nxengine/ai/oside/oside.cpp
+    apps/cavestory/vendor/nxengine/ai/plantation/plantation.cpp
+    apps/cavestory/vendor/nxengine/ai/sand/curly_boss.cpp
+    apps/cavestory/vendor/nxengine/ai/sand/puppy.cpp
+    apps/cavestory/vendor/nxengine/ai/sand/sand.cpp
+    apps/cavestory/vendor/nxengine/ai/sand/toroko_frenzied.cpp
+    apps/cavestory/vendor/nxengine/ai/sym/smoke.cpp
+    apps/cavestory/vendor/nxengine/ai/sym/sym.cpp
+    apps/cavestory/vendor/nxengine/ai/village/balrog_boss_running.cpp
+    apps/cavestory/vendor/nxengine/ai/village/ma_pignon.cpp
+    apps/cavestory/vendor/nxengine/ai/village/village.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/blade.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/bubbler.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/fireball.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/missile.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/nemesis.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/polar_mgun.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/snake.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/spur.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/weapons.cpp
+    apps/cavestory/vendor/nxengine/ai/weapons/whimstar.cpp
+    apps/cavestory/vendor/nxengine/ai/weed/balrog_boss_flying.cpp
+    apps/cavestory/vendor/nxengine/ai/weed/frenzied_mimiga.cpp
+    apps/cavestory/vendor/nxengine/ai/weed/weed.cpp
+    apps/cavestory/vendor/nxengine/common/BList.cpp
+    apps/cavestory/vendor/nxengine/common/DBuffer.cpp
+    apps/cavestory/vendor/nxengine/common/DString.cpp
+    apps/cavestory/vendor/nxengine/common/InitList.cpp
+    apps/cavestory/vendor/nxengine/common/StringList.cpp
+    apps/cavestory/vendor/nxengine/common/misc.c
+    apps/cavestory/vendor/nxengine/common/bufio.c
+    apps/cavestory/vendor/nxengine/endgame/credits.cpp
+    apps/cavestory/vendor/nxengine/endgame/CredReader.cpp
+    apps/cavestory/vendor/nxengine/endgame/island.cpp
+    apps/cavestory/vendor/nxengine/endgame/endgame_misc.cpp
+    apps/cavestory/vendor/nxengine/extract-auto/cachefiles.c
+    apps/cavestory/vendor/nxengine/extract-auto/extractorg.c
+    apps/cavestory/vendor/nxengine/extract-auto/extractpxt.c
+    apps/cavestory/vendor/nxengine/extract-auto/extractstages.c
+    apps/cavestory/vendor/nxengine/graphics/graphics.cpp
+    apps/cavestory/vendor/nxengine/graphics/nxsurface.cpp
+    apps/cavestory/vendor/nxengine/graphics/font.cpp
+    apps/cavestory/vendor/nxengine/graphics/sprites.cpp
+    apps/cavestory/vendor/nxengine/graphics/tileset.cpp
+    apps/cavestory/vendor/nxengine/intro/intro.cpp
+    apps/cavestory/vendor/nxengine/intro/title.cpp
+    apps/cavestory/vendor/nxengine/pause/dialog.cpp
+    apps/cavestory/vendor/nxengine/pause/message.cpp
+    apps/cavestory/vendor/nxengine/pause/objects.cpp
+    apps/cavestory/vendor/nxengine/pause/options.cpp
+    apps/cavestory/vendor/nxengine/pause/pause.cpp
+    apps/cavestory/vendor/nxengine/libretro/libretro_shared.c
+    apps/cavestory/vendor/nxengine/main.cpp
+    apps/cavestory/vendor/nxengine/siflib/sectSprites.cpp
+    apps/cavestory/vendor/nxengine/siflib/sectStringArray.cpp
+    apps/cavestory/vendor/nxengine/siflib/sif.cpp
+    apps/cavestory/vendor/nxengine/siflib/sifloader.cpp
+    apps/cavestory/vendor/nxengine/sound/org.cpp
+    apps/cavestory/vendor/nxengine/sound/pxt.cpp
+    apps/cavestory/vendor/nxengine/sound/sound.cpp
+    apps/cavestory/vendor/nxengine/sound/sslib.c
+    apps/cavestory/vendor/nxengine/TextBox/ItemImage.cpp
+    apps/cavestory/vendor/nxengine/TextBox/SaveSelect.cpp
+    apps/cavestory/vendor/nxengine/TextBox/StageSelect.cpp
+    apps/cavestory/vendor/nxengine/TextBox/TextBox.cpp
+    apps/cavestory/vendor/nxengine/TextBox/YesNoPrompt.cpp
+    apps/cavestory/vendor/nxengine/autogen/AssignSprites.cpp
+    apps/cavestory/vendor/nxengine/autogen/objnames.cpp
+    apps/cavestory/vendor/nxengine/caret.cpp
+    apps/cavestory/vendor/nxengine/floattext.cpp
+    apps/cavestory/vendor/nxengine/game.cpp
+    apps/cavestory/vendor/nxengine/inventory.cpp
+    apps/cavestory/vendor/nxengine/map.cpp
+    apps/cavestory/vendor/nxengine/map_system.cpp
+    apps/cavestory/vendor/nxengine/object.cpp
+    apps/cavestory/vendor/nxengine/ObjManager.cpp
+    apps/cavestory/vendor/nxengine/p_arms.cpp
+    apps/cavestory/vendor/nxengine/player.cpp
+    apps/cavestory/vendor/nxengine/playerstats.cpp
+    apps/cavestory/vendor/nxengine/screeneffect.cpp
+    apps/cavestory/vendor/nxengine/settings.cpp
+    apps/cavestory/vendor/nxengine/slope.cpp
+    apps/cavestory/vendor/nxengine/stageboss.cpp
+    apps/cavestory/vendor/nxengine/statusbar.cpp
+    apps/cavestory/vendor/nxengine/trig.cpp
+    apps/cavestory/vendor/nxengine/tsc.cpp
+    apps/cavestory/vendor/nxengine/niku.c
+    apps/cavestory/vendor/nxengine/input.c
+    apps/cavestory/vendor/nxengine/stagedata.c
+    apps/cavestory/vendor/nxengine/profile.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/streams/file_stream.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/streams/file_stream_transforms.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/compat/fopen_utf8.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/file/file_path.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/file/file_path_io.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/encodings/encoding_utf.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/compat/compat_strl.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/compat/compat_snprintf.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/compat/compat_posix_string.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/string/stdstring.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/time/rtime.c
+    apps/cavestory/vendor/nxengine/libretro/libretro-common/vfs/vfs_implementation.c
+)
+
 idf_component_register(
     SRCS ${SOLANA_OS_SRCS} ${SOLANA_OS_DEVICE_SRCS} ${SOLANA_OS_WAMR_AOT_SRCS}
-         ${SOLANA_OS_GBA_SRCS} ${SOLANA_OS_SNES_SRCS} ${SOLANA_OS_NES_SRCS} ${SOLANA_OS_DOOM_SRCS}
+         ${SOLANA_OS_GBA_SRCS} ${SOLANA_OS_SNES_SRCS} ${SOLANA_OS_NES_SRCS} ${SOLANA_OS_DOOM_SRCS} ${SOLANA_OS_CAVESTORY_SRCS}
     INCLUDE_DIRS "."
     PRIV_INCLUDE_DIRS ${SOLANA_OS_WAMR_INCLUDE_DIRS}
     PRIV_REQUIRES bsp nvs_flash esp_wifi esp_netif esp_event console esp_timer mbedtls
@@ -244,6 +400,25 @@ set_property(SOURCE ${SOLANA_OS_DOOM_SRCS} APPEND PROPERTY COMPILE_OPTIONS
     -Wno-char-subscripts -Wno-attributes -Wno-absolute-value
     -Wno-stringop-truncation -Wno-stringop-overflow
     -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200)
+
+set_property(SOURCE ${SOLANA_OS_CAVESTORY_SRCS} APPEND PROPERTY INCLUDE_DIRECTORIES
+    ${CMAKE_CURRENT_LIST_DIR}/apps/cavestory
+    ${SOLANA_OS_CAVESTORY_VENDOR}
+    ${SOLANA_OS_CAVESTORY_VENDOR}/graphics
+    ${SOLANA_OS_CAVESTORY_VENDOR}/sdl/include
+    ${SOLANA_OS_CAVESTORY_VENDOR}/libretro
+    ${SOLANA_OS_CAVESTORY_VENDOR}/libretro/libretro-common/include
+    ${SOLANA_OS_CAVESTORY_VENDOR}/extract-auto)
+set_property(SOURCE ${SOLANA_OS_CAVESTORY_SRCS} APPEND PROPERTY COMPILE_OPTIONS
+    -Os -fno-exceptions -fno-rtti -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-error
+    -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable
+    -Wno-sign-compare -Wno-implicit-fallthrough -Wno-maybe-uninitialized
+    -Wno-type-limits -Wno-missing-field-initializers -Wno-format
+    -Wno-pointer-sign -Wno-strict-aliasing -Wno-old-style-declaration
+    -Wno-char-subscripts -Wno-attributes -Wno-deprecated-copy
+    -Wno-class-memaccess -Wno-stringop-truncation -Wno-stringop-overflow
+    -Wno-delete-non-virtual-dtor -Wno-reorder
+    -DNDEBUG -DFRONTEND_SUPPORTS_RGB565 -DHAVE_STDINT_H -Dsprites=nx_sprites)
 
 # Walnut-CGB CPU/PPU: keep -O2 (not -O3) for flash; IRAM hot paths stay.
 set_property(SOURCE apps/gbemu/walnut_cgb_cpu.c APPEND PROPERTY COMPILE_OPTIONS

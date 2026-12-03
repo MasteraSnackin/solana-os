@@ -141,6 +141,7 @@ set(SOLANA_OS_SRCS
     apps/ebook/ebook_app.c
     apps/ebook/ebook_zip.c
     apps/doom/doom_app.c
+    apps/cavestory/cavestory_app.c
     apps/dopewars/dopewars_app.c
     apps/memory/memory_app.c
     lua/lua_host.c lua/lua_ui.c lua/lua_sys.c lua/lua_net.c lua/lua_json.c lua/lua_pkg.c lua/lua_cmd.c
