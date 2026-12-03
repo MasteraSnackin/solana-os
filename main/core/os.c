@@ -1097,12 +1097,14 @@ void os_start(void)
     toast_create();
     lvgl_port_unlock();
 
-    if (bsp_buttons_start(on_buttons) != ESP_OK) {
-        ESP_LOGE(TAG, "buttons unavailable; use the console 'key' command");
-    }
 #ifndef SOLANA_OS_EMULATOR
-    // Release the pre-Wi-Fi hold so the OS stack lands in internal SRAM.
-    // Do not use a PSRAM stack here: tip 772fbd6 did and BP26 CPU_LOCKUP'd.
+    // Release the pre-Wi-Fi hold *before* creating tasks. Tip dff8ea8 kept the
+    // hold across bsp_buttons_start(); under Tyrian DRAM pressure the 2 KB
+    // buttons stack silently failed (xTaskCreate unchecked) while the OS task
+    // still fit after the free — launcher booted, D-pad selected nothing.
+    // Do not use a PSRAM OS stack here: tip 772fbd6 did and BP26 CPU_LOCKUP'd.
+    // Do not grow this hold to cover buttons (0e34c4c starved i2c_new_master_bus).
+    // Do not start buttons before Wi-Fi (fd85914 abort after launcher).
     if (s_boot_sram_hold) {
         heap_caps_free(s_boot_sram_hold);
         s_boot_sram_hold = NULL;
@@ -1117,6 +1119,11 @@ void os_start(void)
 #else
     xTaskCreate(os_task, "os", OS_TASK_STACK, NULL, OS_TASK_PRIO, &s_task);
 #endif
+    // After OS claims the reserved contiguous SRAM: I2C bus from leftover
+    // internal heap; buttons task stack from PSRAM (see bsp_buttons.c).
+    if (bsp_buttons_start(on_buttons) != ESP_OK) {
+        ESP_LOGE(TAG, "buttons unavailable; use the console 'key' command");
+    }
 }
 
 void os_hold(const char *why)

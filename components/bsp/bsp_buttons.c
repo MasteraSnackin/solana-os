@@ -6,6 +6,7 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "bsp.h"
 
@@ -93,7 +94,19 @@ esp_err_t bsp_buttons_start(bsp_btn_cb_t cb)
 
     s_pressed = read_buttons();
     // Above OS (5) and LVGL (4): edge → queue stays snappy while the UI holds the lock.
-    xTaskCreate(button_task, "buttons", 2048, NULL, 6, NULL);    // an I2C read and a callback: ~600 B used
+    // Stack ~600 B used; 2048 leaves margin. Put the stack in PSRAM so keep-all /
+    // Tyrian DRAM pressure cannot starve this create the way tip dff8ea8 did
+    // (unchecked internal xTaskCreate → silent pdFAIL → dead D-pad, launcher OK).
+    // Never put the OS task stack in PSRAM (772fbd6 CPU_LOCKUP); buttons-only is OK.
+    BaseType_t ok = xTaskCreateWithCaps(button_task, "buttons", 2048, NULL, 6, NULL,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ok != pdPASS) {
+        ESP_LOGE(TAG, "buttons task create failed (int free %u largest %u, psram free %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        return ESP_ERR_NO_MEM;
+    }
     return ESP_OK;
 }
 
