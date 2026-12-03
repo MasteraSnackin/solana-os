@@ -3,8 +3,9 @@
 // main/sources.cmake (the badge and the emulator both build from it) and list
 // it here.
 //
-// Arcade pack keep-all: stock + prior custom apps, plus Tyrian, Cave Story,
-// Cannonball (OutRun), and Galagino Arcade (never drop apps).
+// Arcade pack bisect: keep-all minus Tyrian only (sources + registry).
+// Cave Story, Cannonball, Galagino Arcade still linked. See
+// internal/arcade-pack-bisect.md.
 
 #include "core/os.h"
 
@@ -13,7 +14,7 @@ extern const os_app_t app_tgclient, app_mailbox, app_guide, app_xdex, app_trade,
 extern const os_app_t app_apps, app_services, app_collab, app_timer, app_calc, app_snake, app_tetris, app_dino;
 extern const os_app_t app_breakout, app_pong, app_level, app_weather, app_nameplate, app_gbemu, app_gbaemu, app_snesemu;
 extern const os_app_t app_nesemu, app_vidplayer, app_contact, app_hermes, app_filebrowser, app_browser, app_gutenberg, app_ebook;
-extern const os_app_t app_doom, app_tyrian, app_cavestory, app_cannonball, app_dopewars, app_memory, app_arcade, app_espnow;
+extern const os_app_t app_doom, app_cavestory, app_cannonball, app_dopewars, app_memory, app_arcade, app_espnow;
 extern const os_app_t app_debug, app_settings, app_about;
 
 const os_app_t *const os_apps[] = {
@@ -58,7 +59,7 @@ const os_app_t *const os_apps[] = {
     &app_gutenberg,
     &app_ebook,
     &app_doom,
-    &app_tyrian,
+    // bisect: Tyrian removed (registry + sources + vendor)
     &app_cavestory,
     &app_cannonball,
     &app_dopewars,
