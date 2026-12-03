@@ -1,6 +1,7 @@
-// File Browser: list and navigate /sdcard on the BP26 badge. SELECT opens a
+// File Manager: list and navigate /sdcard on the BP26 badge. SELECT opens a
 // directory or a plain .txt file; CANCEL goes up a folder (or exits at root /
-// closes the text viewer). Non-text files toast a short message.
+// closes the text viewer). Non-text files toast a short message. Unmounted /
+// failed cards show state + last_err (e.g. ESP_ERR_INVALID_STATE); SELECT retries.
 
 #include <dirent.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #include <unistd.h>
 
 #include "esp_attr.h"
+#include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
@@ -409,6 +411,58 @@ static void activate(int i)
     open_txt(full);
 }
 
+static const char *sd_fail_hint(bsp_sd_state_t state, esp_err_t err)
+{
+    if (err == ESP_ERR_INVALID_STATE) {
+        return "Mount left the card in an invalid state.\n"
+               "Reseat the card, then SELECT to retry.";
+    }
+    switch (state) {
+    case BSP_SD_NO_CARD:
+        return "No microSD card detected.\n"
+               "Insert a card, then SELECT to retry.";
+    case BSP_SD_BAD_FS:
+        return "Card found, but the FAT volume is unusable.\n"
+               "Reformat as FAT32, then SELECT to retry.";
+    case BSP_SD_INCOMPATIBLE:
+        return "Card ignores chip-select (unsafe on this bus).\n"
+               "Try a name-brand card.";
+    case BSP_SD_ERROR:
+        return "Card answered incorrectly.\n"
+               "Reseat it, then SELECT to retry.";
+    case BSP_SD_NOT_MOUNTED:
+    default:
+        return "microSD is not mounted.\n"
+               "Insert a card, then SELECT to retry.";
+    }
+}
+
+static void show_sd_unavailable(const bsp_sd_info_t *in)
+{
+    char buf[220];
+    snprintf(buf, sizeof(buf),
+             "No microSD /sdcard\n"
+             "%s\n"
+             "%s\n"
+             "%s",
+             bsp_sd_state_str(in->state),
+             esp_err_to_name(in->last_err),
+             sd_fail_hint(in->state, in->last_err));
+    message(buf);
+    s_hint = ui_hint(s_root, "SELECT retry mount   CANCEL exit");
+    ESP_LOGW(TAG, "sd unavailable: %s (%s)", bsp_sd_state_str(in->state),
+             esp_err_to_name(in->last_err));
+}
+
+static void retry_sd_mount(void)
+{
+    message("Mounting microSD…");
+    lv_refr_now(NULL);
+    esp_err_t err = bsp_sd_mount();
+    ESP_LOGI(TAG, "retry mount -> %s", esp_err_to_name(err));
+    show_list();
+}
+
 static void show_list(void)
 {
     s_view = V_LIST;
@@ -417,8 +471,7 @@ static void show_list(void)
     bsp_sd_info_t in;
     bsp_sd_get_info(&in);
     if (in.state != BSP_SD_MOUNTED) {
-        message("No microSD card.\nInsert a card to browse /sdcard.");
-        s_hint = ui_hint(s_root, "CANCEL exit");
+        show_sd_unavailable(&in);
         return;
     }
 
@@ -497,8 +550,13 @@ static bool on_key(os_key_t key, bool repeat)
     if (s_list && ui_list_key(s_list, key, repeat)) {
         return true;
     }
-    if (key == OS_KEY_SELECT && s_list) {
-        activate(ui_list_selected(s_list));
+    if (key == OS_KEY_SELECT) {
+        if (s_list) {
+            activate(ui_list_selected(s_list));
+            return true;
+        }
+        // No list → SD missing / mount failed; SELECT retries.
+        retry_sd_mount();
         return true;
     }
     if (key == OS_KEY_BACK) {
