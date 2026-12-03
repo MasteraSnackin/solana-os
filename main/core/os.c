@@ -7,6 +7,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#ifndef SOLANA_OS_EMULATOR
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
+#endif
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_app_desc.h"
@@ -1073,7 +1077,27 @@ void os_start(void)
     if (bsp_buttons_start(on_buttons) != ESP_OK) {
         ESP_LOGE(TAG, "buttons unavailable; use the console 'key' command");
     }
-    xTaskCreate(os_task, "os", 6144, NULL, 4, &s_task);
+    // Keep-all arcade pack can leave internal SRAM too tight for a 6 KB
+    // stack after Wi-Fi (same class as snesemu IRAM starvation). Prefer
+    // PSRAM for the OS task stack so switch_to(launcher) still runs.
+#ifndef SOLANA_OS_EMULATOR
+    BaseType_t ok = xTaskCreateWithCaps(os_task, "os", 6144, NULL, 5, &s_task,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ok != pdPASS) {
+        ESP_LOGW(TAG, "os task PSRAM stack failed (int free %u largest %u); trying internal",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        ok = xTaskCreate(os_task, "os", 6144, NULL, 5, &s_task);
+    }
+    if (ok != pdPASS) {
+        ESP_LOGE(TAG, "os task create failed (int free %u largest %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        s_task = NULL;
+    }
+#else
+    xTaskCreate(os_task, "os", 6144, NULL, 5, &s_task);
+#endif
 }
 
 void os_hold(const char *why)

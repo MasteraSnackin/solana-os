@@ -85,7 +85,7 @@ bool init_audio( void )
 	return true;
 }
 
-IRAM_ATTR void audio_cb( void *user_data, unsigned char *sdl_buffer, int howmuch )
+void audio_cb( void *user_data, unsigned char *sdl_buffer, int howmuch )
 {
 	(void)user_data;
 	

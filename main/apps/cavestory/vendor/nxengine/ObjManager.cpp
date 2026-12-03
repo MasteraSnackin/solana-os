@@ -5,7 +5,7 @@
 #include "ObjManager.h"
 #include "ObjManager.fdh"
 
-static Object ZERO_OBJECT;
+static EXT_RAM_BSS_ATTR Object ZERO_OBJECT;
 static EXT_RAM_BSS_ATTR Player ZERO_PLAYER;
 
 Object *firstobject = NULL, *lastobject = NULL;

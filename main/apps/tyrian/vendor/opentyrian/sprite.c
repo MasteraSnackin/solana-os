@@ -27,8 +27,8 @@
 
 EXT_RAM_ATTR Sprite_array sprite_table[SPRITE_TABLES_MAX];
 
-Sprite2_array eShapes[6];
-Sprite2_array shapesC1, shapes6, shapes9, shapesW2;
+EXT_RAM_ATTR Sprite2_array eShapes[6];
+EXT_RAM_ATTR Sprite2_array shapesC1, shapes6, shapes9, shapesW2;
 
 void load_sprites_file( unsigned int table, const char *filename )
 {
@@ -95,7 +95,7 @@ void free_sprites( unsigned int table )
 }
 
 // does not clip on left or right edges of surface
-void IRAM_ATTR blit_sprite( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index )
+void blit_sprite( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index )
 {
 	if (index >= sprite_table[table].count || !sprite_exists(table, index))
 	{
@@ -155,7 +155,7 @@ void IRAM_ATTR blit_sprite( SDL_Surface *surface, int x, int y, unsigned int tab
 }
 
 // does not clip on left or right edges of surface
-void IRAM_ATTR blit_sprite_blend( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index )
+void blit_sprite_blend( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index )
 {
 	if (index >= sprite_table[table].count || !sprite_exists(table, index))
 	{
@@ -217,7 +217,7 @@ void IRAM_ATTR blit_sprite_blend( SDL_Surface *surface, int x, int y, unsigned i
 // does not clip on left or right edges of surface
 // unsafe because it doesn't check that value won't overflow into hue
 // we can replace it when we know that we don't rely on that 'feature'
-void IRAM_ATTR blit_sprite_hv_unsafe( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index, Uint8 hue, Sint8 value )
+void blit_sprite_hv_unsafe( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index, Uint8 hue, Sint8 value )
 {
 	if (index >= sprite_table[table].count || !sprite_exists(table, index))
 	{
@@ -279,7 +279,7 @@ void IRAM_ATTR blit_sprite_hv_unsafe( SDL_Surface *surface, int x, int y, unsign
 }
 
 // does not clip on left or right edges of surface
-void IRAM_ATTR blit_sprite_hv( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index, Uint8 hue, Sint8 value )
+void blit_sprite_hv( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index, Uint8 hue, Sint8 value )
 {
 	if (index >= sprite_table[table].count || !sprite_exists(table, index))
 	{
@@ -347,7 +347,7 @@ void IRAM_ATTR blit_sprite_hv( SDL_Surface *surface, int x, int y, unsigned int 
 }
 
 // does not clip on left or right edges of surface
-void IRAM_ATTR blit_sprite_hv_blend( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index, Uint8 hue, Sint8 value )
+void blit_sprite_hv_blend( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index, Uint8 hue, Sint8 value )
 {
 	if (index >= sprite_table[table].count || !sprite_exists(table, index))
 	{
@@ -415,7 +415,7 @@ void IRAM_ATTR blit_sprite_hv_blend( SDL_Surface *surface, int x, int y, unsigne
 }
 
 // does not clip on left or right edges of surface
-void IRAM_ATTR blit_sprite_dark( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index, bool black )
+void blit_sprite_dark( SDL_Surface *surface, int x, int y, unsigned int table, unsigned int index, bool black )
 {
 	if (index >= sprite_table[table].count || !sprite_exists(table, index))
 	{
@@ -504,7 +504,7 @@ void free_sprite2s( Sprite2_array *sprite2s )
 }
 
 // does not clip on left or right edges of surface
-void IRAM_ATTR blit_sprite2( SDL_Surface *surface, int x, int y, Sprite2_array sprite2s, unsigned int index )
+void blit_sprite2( SDL_Surface *surface, int x, int y, Sprite2_array sprite2s, unsigned int index )
 {
 	assert(surface->format->BitsPerPixel == 8);
 	Uint8 *             pixels =    (Uint8 *)surface->pixels + (y * surface->pitch) + x;
@@ -540,7 +540,7 @@ void IRAM_ATTR blit_sprite2( SDL_Surface *surface, int x, int y, Sprite2_array s
 }
 
 // does not clip on left or right edges of surface
-void IRAM_ATTR blit_sprite2_blend( SDL_Surface *surface,  int x, int y, Sprite2_array sprite2s, unsigned int index )
+void blit_sprite2_blend( SDL_Surface *surface,  int x, int y, Sprite2_array sprite2s, unsigned int index )
 {
 	assert(surface->format->BitsPerPixel == 8);
 	Uint8 *             pixels =    (Uint8 *)surface->pixels + (y * surface->pitch) + x;
@@ -576,7 +576,7 @@ void IRAM_ATTR blit_sprite2_blend( SDL_Surface *surface,  int x, int y, Sprite2_
 }
 
 // does not clip on left or right edges of surface
-void IRAM_ATTR blit_sprite2_darken( SDL_Surface *surface, int x, int y, Sprite2_array sprite2s, unsigned int index )
+void blit_sprite2_darken( SDL_Surface *surface, int x, int y, Sprite2_array sprite2s, unsigned int index )
 {
 	assert(surface->format->BitsPerPixel == 8);
 	Uint8 *             pixels =    (Uint8 *)surface->pixels + (y * surface->pitch) + x;
@@ -612,7 +612,7 @@ void IRAM_ATTR blit_sprite2_darken( SDL_Surface *surface, int x, int y, Sprite2_
 }
 
 // does not clip on left or right edges of surface
-void IRAM_ATTR blit_sprite2_filter( SDL_Surface *surface, int x, int y, Sprite2_array sprite2s, unsigned int index, Uint8 filter )
+void blit_sprite2_filter( SDL_Surface *surface, int x, int y, Sprite2_array sprite2s, unsigned int index, Uint8 filter )
 {
 	assert(surface->format->BitsPerPixel == 8);
 	Uint8 *             pixels =    (Uint8 *)surface->pixels + (y * surface->pitch) + x;
