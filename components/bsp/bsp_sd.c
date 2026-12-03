@@ -26,7 +26,9 @@
 //    detects it and the card is rejected rather than risking its data.
 
 #include <string.h>
+#include <inttypes.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
@@ -182,6 +184,18 @@ static bool probe_ignores_cs(void)
 
 // ---------------------------------------------------------------------------
 
+// Clear a wedged SPI transfer / sticky R1 (ERASE_RST → ESP_ERR_INVALID_STATE on
+// this badge's lagging-flag cards) so the next command can succeed.
+static void clear_card_error_state(int slot)
+{
+    sdmmc_command_t stop = { .opcode = MMC_STOP_TRANSMISSION, .flags = SCF_CMD_AC | SCF_RSP_R1B, .timeout_ms = 100 };
+    sdmmc_command_t status = { .opcode = MMC_SEND_STATUS, .flags = SCF_CMD_AC | SCF_RSP_R1, .timeout_ms = 100 };
+    sdmmc_command_t idle = { .opcode = MMC_GO_IDLE_STATE, .flags = SCF_CMD_AC | SCF_RSP_R1, .timeout_ms = 1000 };
+    sdspi_host_do_transaction(slot, &stop);
+    sdspi_host_do_transaction(slot, &status);
+    sdspi_host_do_transaction(slot, &idle);
+}
+
 static esp_err_t sd_command(int slot, sdmmc_command_t *cmd)
 {
     if (cmd->opcode == SD_IO_RW_DIRECT || cmd->opcode == SD_IO_SEND_OP_COND) {
@@ -190,12 +204,24 @@ static esp_err_t sd_command(int slot, sdmmc_command_t *cmd)
     esp_err_t err = sdspi_host_do_transaction(slot, cmd);
     // A card left mid-transfer answers CMD0 with stream data. End the transfer
     // (CMD12) and clear its status (CMD13) before trying again.
-    for (int i = 0; i < 3 && cmd->opcode == MMC_GO_IDLE_STATE && (cmd->flags & SCF_RSP_R1) && err != ESP_OK; i++) {
-        sdmmc_command_t stop = { .opcode = MMC_STOP_TRANSMISSION, .flags = SCF_CMD_AC | SCF_RSP_R1B, .timeout_ms = 100 };
-        sdmmc_command_t status = { .opcode = MMC_SEND_STATUS, .flags = SCF_CMD_AC | SCF_RSP_R1, .timeout_ms = 100 };
-        sdspi_host_do_transaction(slot, &stop);
-        sdspi_host_do_transaction(slot, &status);
+    // Also retry on ESP_ERR_INVALID_STATE: the fitted cards report lagging R1
+    // bits (ERASE_RST maps to INVALID_STATE in SDSPI) after illegal/bus noise.
+    for (int i = 0; i < 3 && (cmd->flags & SCF_RSP_R1) &&
+         (err == ESP_ERR_INVALID_STATE ||
+          (cmd->opcode == MMC_GO_IDLE_STATE && err != ESP_OK)); i++) {
+        clear_card_error_state(slot);
         err = sdspi_host_do_transaction(slot, cmd);
+    }
+    // Sticky ERASE_RST (R1=0x02/0x03 observed on pre-mount CMD0): SDSPI maps
+    // those bits to ESP_ERR_INVALID_STATE before accepting IDLE. Spec treats
+    // Erase Reset as informational. Keep real write-protect INVALID_STATE.
+    if (err == ESP_ERR_INVALID_STATE) {
+        const bool is_write = (SCF_CMD(cmd->flags) == SCF_CMD_ADTC);
+        if (!is_write) {
+            ESP_LOGD(TAG, "cmd %u: clearing ESP_ERR_INVALID_STATE (sticky ERASE_RST)", cmd->opcode);
+            cmd->error = ESP_OK;
+            err = ESP_OK;
+        }
     }
     // Last resort: CRC checking of data is optional in SPI mode.
     if (cmd->opcode == SD_CRC_ON_OFF && (err == ESP_ERR_NOT_SUPPORTED || cmd->error == ESP_ERR_NOT_SUPPORTED)) {
@@ -210,11 +236,51 @@ static esp_err_t sd_do_transaction(int slot, sdmmc_command_t *cmd)
 {
     bsp_lcd_hold();                     // never mid-flush: see bsp_bus.h
     esp_err_t err = sd_command(slot, cmd);
+    // CMD8 checks response[0]&0xff == 0xaa after OK. A sticky-flag / poorly
+    // seated card often returns a shifted echo (observed 0x55). Map that to
+    // NOT_SUPPORTED so sdmmc_init_sd_if_cond takes the non-SDHC path instead of
+    // failing the whole mount with INVALID_RESPONSE.
+    if (err == ESP_OK && cmd->opcode == SD_SEND_IF_COND) {
+        uint8_t echo = (uint8_t)(cmd->response[0] & 0xff);
+        if (echo != 0xaa) {
+            ESP_LOGW(TAG, "CMD8 R7=0x%08" PRIx32 " (echo 0x%02x); non-SDHC path",
+                     cmd->response[0], echo);
+            err = ESP_ERR_NOT_SUPPORTED;
+            cmd->error = err;
+        }
+    }
     bsp_lcd_release();
     return err;
 }
 
 // ---------------------------------------------------------------------------
+
+// SD spec: ≥74 clocks with CS high before the first CMD0 after power-up, then
+// CMD0 with CS low to enter SPI mode. Also clears sticky/lagging R1 flags that
+// otherwise make sdmmc_card_init return ESP_ERR_INVALID_STATE on this badge.
+static void prepare_card_for_mount(void)
+{
+    drive_cs_high();
+    bsp_lcd_hold();
+    uint8_t ff[16];
+    memset(ff, 0xFF, sizeof(ff));
+    for (int i = 0; i < 8; i++) {   // 8 × 16 bytes × 8 = 1024 clocks
+        raw_xfer(ff, sizeof(ff));
+    }
+    bsp_lcd_release();
+
+    uint8_t r1 = 0xFF;
+    for (int i = 0; i < 8; i++) {
+        r1 = raw_cmd(MMC_GO_IDLE_STATE, 0, true);
+        // 0x01 = idle; 0x03 = idle|ERASE_RST (sticky on this card — still SPI)
+        if (r1 == 0x01 || r1 == 0x03) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    ESP_LOGI(TAG, "pre-mount CMD0 R1=%02x%s", r1,
+             (r1 & SD_SPI_R1_ERASE_RST) ? " (ERASE_RST sticky)" : "");
+}
 
 static void update_usage_locked(void)
 {
@@ -227,6 +293,8 @@ static void update_usage_locked(void)
 // One mount attempt at a fixed post-init SPI clock. Probing is always 400 kHz.
 static esp_err_t mount_at_freq_locked(bool format_if_unusable, int freq_khz)
 {
+    prepare_card_for_mount();
+
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.slot = BOARD_SPI_HOST;
     host.do_transaction = sd_do_transaction;
@@ -301,13 +369,30 @@ static esp_err_t mount_locked(bool format_if_unusable)
     const int fallback = BOARD_SD_SPI_FALLBACK_FREQ_KHZ;
 
     esp_err_t err = mount_at_freq_locked(format_if_unusable, preferred);
+    // Soft remount: ESP_ERR_INVALID_STATE is often sticky R1 / race on this bus,
+    // not a missing card. Park, wait, and retry once at the same clock before
+    // changing frequency.
+    if (err == ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "retrying mount after ESP_ERR_INVALID_STATE at %d kHz", preferred);
+        park_card();
+        vTaskDelay(pdMS_TO_TICKS(50));
+        err = mount_at_freq_locked(format_if_unusable, preferred);
+    }
     // Retry at 20 MHz when a faster clock looks like the culprit. Skip empty
     // slots and cards rejected for CS non-compliance — those are not clock bugs.
     if (err != ESP_OK && preferred > fallback &&
         s_state != BSP_SD_NO_CARD && s_state != BSP_SD_INCOMPATIBLE) {
         ESP_LOGW(TAG, "falling back to %d kHz after %s at %d kHz", fallback,
                  esp_err_to_name(err), preferred);
+        park_card();
+        vTaskDelay(pdMS_TO_TICKS(20));
         err = mount_at_freq_locked(format_if_unusable, fallback);
+        if (err == ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "retrying mount after ESP_ERR_INVALID_STATE at %d kHz", fallback);
+            park_card();
+            vTaskDelay(pdMS_TO_TICKS(50));
+            err = mount_at_freq_locked(format_if_unusable, fallback);
+        }
     }
     return err;
 }
