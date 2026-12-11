@@ -53,8 +53,10 @@
 #include "core/os_mem.h"
 #include "core/ui.h"
 #include "apps/emu_cover.h"
+#include "apps/emu_ips.h"
 #include "apps/emu_pad.h"
 #include "apps/emu_state.h"
+#include "apps/emu_thumb.h"
 #include "apps/rom_browser.h"
 
 #define ENABLE_SOUND                 0
@@ -312,22 +314,28 @@ static bool state_save(emu_t *e, int slot)
 {
     char path[PATH_MAX_LEN];
     emu_state_path(path, sizeof(path), e->rom_path, slot);
-    FILE *f = fopen(path, "wb");
-    if (!f) {
+    /* struct gb_s is ~50 KB — never put it on the GB task stack. */
+    struct gb_s *snap = heap_caps_malloc(sizeof(*snap), os_mem_bulk_caps());
+    if (!snap) {
         return false;
     }
-    struct gb_s snap = e->gb;
-    snap.gb_rom_read = NULL;
-    snap.gb_rom_read_16bit = NULL;
-    snap.gb_rom_read_32bit = NULL;
-    snap.gb_cart_ram_read = NULL;
-    snap.gb_cart_ram_write = NULL;
-    snap.gb_error = NULL;
-    snap.gb_serial_tx = NULL;
-    snap.gb_serial_rx = NULL;
-    snap.gb_bootrom_read = NULL;
-    snap.display.lcd_draw_line = NULL;
-    snap.direct.priv = NULL;
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        heap_caps_free(snap);
+        return false;
+    }
+    *snap = e->gb;
+    snap->gb_rom_read = NULL;
+    snap->gb_rom_read_16bit = NULL;
+    snap->gb_rom_read_32bit = NULL;
+    snap->gb_cart_ram_read = NULL;
+    snap->gb_cart_ram_write = NULL;
+    snap->gb_error = NULL;
+    snap->gb_serial_tx = NULL;
+    snap->gb_serial_rx = NULL;
+    snap->gb_bootrom_read = NULL;
+    snap->display.lcd_draw_line = NULL;
+    snap->direct.priv = NULL;
 
     uint32_t ver = EMU_STATE_VERSION;
     uint32_t gb_sz = (uint32_t)sizeof(struct gb_s);
@@ -336,14 +344,19 @@ static bool state_save(emu_t *e, int slot)
               fwrite(&ver, 1, 4, f) == 4 &&
               fwrite(&gb_sz, 1, 4, f) == 4 &&
               fwrite(&ram_sz, 1, 4, f) == 4 &&
-              fwrite(&snap, 1, sizeof(snap), f) == sizeof(snap) &&
+              fwrite(snap, 1, sizeof(*snap), f) == sizeof(*snap) &&
               (ram_sz == 0 || (e->ram && fwrite(e->ram, 1, ram_sz, f) == ram_sz));
     fclose(f);
+    heap_caps_free(snap);
     if (ok) {
         ESP_LOGI(TAG, "state saved slot %d %s (%u+%u)", slot, path,
-                 (unsigned)sizeof(snap), (unsigned)ram_sz);
+                 (unsigned)sizeof(struct gb_s), (unsigned)ram_sz);
+        if (e->fb) {
+            (void)emu_thumb_save(e->rom_path, slot, e->fb, SCALE_W, SCALE_H, SCALE_W);
+        }
     } else {
         remove(path);
+        emu_thumb_remove(e->rom_path, slot);
     }
     return ok;
 }
@@ -356,22 +369,28 @@ static bool state_load(emu_t *e, int slot)
     if (!f) {
         return false;
     }
+    struct gb_s *snap = heap_caps_malloc(sizeof(*snap), os_mem_bulk_caps());
+    if (!snap) {
+        fclose(f);
+        return false;
+    }
     char magic[4];
     uint32_t ver = 0, gb_sz = 0, ram_sz = 0;
-    struct gb_s snap;
     bool ok = fread(magic, 1, 4, f) == 4 &&
               memcmp(magic, EMU_STATE_MAGIC, 4) == 0 &&
               fread(&ver, 1, 4, f) == 4 && ver == EMU_STATE_VERSION &&
               fread(&gb_sz, 1, 4, f) == 4 && gb_sz == (uint32_t)sizeof(struct gb_s) &&
               fread(&ram_sz, 1, 4, f) == 4 && ram_sz == (uint32_t)e->ram_size &&
-              fread(&snap, 1, sizeof(snap), f) == sizeof(snap) &&
+              fread(snap, 1, sizeof(*snap), f) == sizeof(*snap) &&
               (ram_sz == 0 || (e->ram && fread(e->ram, 1, ram_sz, f) == ram_sz));
     fclose(f);
     if (!ok) {
+        heap_caps_free(snap);
         ESP_LOGW(TAG, "state load rejected %s", path);
         return false;
     }
-    e->gb = snap;
+    e->gb = *snap;
+    heap_caps_free(snap);
     gb_rebind(e);
     e->ram_dirty = false;
     e->drawn = false;
@@ -389,9 +408,12 @@ static uint8_t joypad(void)
 static void toast_slot(emu_t *e)
 {
     char msg[28];
-    snprintf(msg, sizeof(msg), "Slot %d%s", s_state_slot,
-             emu_state_exists(e->rom_path, s_state_slot) ? "" : " (empty)");
+    bool used = emu_state_exists(e->rom_path, s_state_slot);
+    snprintf(msg, sizeof(msg), "Slot %d%s", s_state_slot, used ? "" : " (empty)");
     os_toast(msg);
+    if (used) {
+        (void)emu_thumb_show_lcd(e->rom_path, s_state_slot);
+    }
 }
 
 static void toast_state(bool save, bool ok)
@@ -666,6 +688,15 @@ static void emu_task(void *arg)
     if (!load_file(e->rom_path, &e->rom, &e->rom_size, ROM_MAX)) {
         os_toast("Can't read that ROM (max 4 MB)");
         goto out;
+    }
+    {
+        const char *ips_err = NULL;
+        emu_ips_status_t ips = emu_ips_apply_sibling(e->rom_path, e->rom, e->rom_size, &ips_err);
+        if (ips == EMU_IPS_OK) {
+            os_toast("IPS applied");
+        } else if (ips == EMU_IPS_BAD) {
+            os_toast(ips_err && ips_err[0] ? ips_err : "IPS bad");
+        }
     }
     enum gb_init_error_e ie = gb_init(&e->gb, rom_read, rom_read16, rom_read32,
                                       ram_read, ram_write, gb_err, e);

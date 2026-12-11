@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "core/os.h"
 #include "core/os_mem.h"
+#include "apps/emu_ips.h"
 #include "apps/emu_pad.h"
 #include "snesemu_host.h"
 
@@ -311,6 +312,15 @@ static bool load_rom(const char *path)
     if (n != (size_t)sz) {
         ESP_LOGE(TAG, "short read %s %u/%ld", path, (unsigned)n, sz);
         return false;
+    }
+    {
+        const char *ips_err = NULL;
+        emu_ips_status_t ips = emu_ips_apply_sibling(path, Memory.ROM, n, &ips_err);
+        if (ips == EMU_IPS_OK) {
+            os_toast("IPS applied");
+        } else if (ips == EMU_IPS_BAD) {
+            os_toast(ips_err && ips_err[0] ? ips_err : "IPS bad");
+        }
     }
     s9x_rom_bytes = (unsigned long)n;
     if (!LoadROM()) {

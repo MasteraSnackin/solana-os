@@ -227,6 +227,27 @@ static int cmd_key(int argc, char **argv)
     return 0;
 }
 
+// Inject raw emu pad bits (see emu_pad.h) for in-game chords while an emu polls.
+// Example: pad 0x5 400  → SELECT|A for ~400 ms (save state).
+static int cmd_pad(int argc, char **argv)
+{
+    if (argc < 2 || argc > 3) {
+        printf("usage: pad <hex-bits> [ms]\n");
+        return 1;
+    }
+    unsigned long bits = strtoul(argv[1], NULL, 0);
+    int ms = argc >= 3 ? atoi(argv[2]) : 400;
+    if (ms < 50) {
+        ms = 50;
+    }
+    if (ms > 5000) {
+        ms = 5000;
+    }
+    os_pad_inject((uint32_t)bits, ms);
+    printf("pad inject 0x%lx for %d ms\n", bits, ms);
+    return 0;
+}
+
 static int cmd_wifi(int argc, char **argv)
 {
     const char *sub = argc > 1 ? argv[1] : "status";
@@ -381,6 +402,7 @@ static void start_now(void)
         { .command = "apps", .help = "List installed apps", .func = cmd_apps },
         { .command = "open", .help = "open <app id|home> - launch an app", .func = cmd_open },
         { .command = "key", .help = "key <up|down|left|right|select|back|home>... - press keys", .func = cmd_key },
+        { .command = "pad", .help = "pad <hex-bits> [ms] - inject emu pad bits (chords)", .func = cmd_pad },
         { .command = "wifi", .help = "wifi [status|on|off|connect <ssid> [pass [channel]]|forget]", .func = cmd_wifi },
         { .command = "server", .help = "server [url|clear] - show or set the badge server", .func = cmd_server },
         { .command = "cloud", .help = "cloud [hangup] - badge server link: state, badge ID, owner, claim URL; hangup closes the connection", .func = cmd_cloud },

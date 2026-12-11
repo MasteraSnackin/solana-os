@@ -87,6 +87,32 @@ static inline void emu_pad_sample(emu_pad_t *p)
     p->slot_inc_chord = p->dpad_start && p->right && !p->left && !p->a && !p->b;
     p->l = p->dpad_select && p->up && !p->down;
     p->r = p->dpad_select && p->down && !p->up;
+
+    /* Console/tests: os_pad_inject bits can raise the same chords. */
+    uint32_t inj = os_pad_injected();
+    if (inj) {
+        bool sel = (inj & EMU_PAD_SELECT) != 0;
+        bool st = (inj & EMU_PAD_START) != 0;
+        bool a = (inj & EMU_PAD_A) != 0;
+        bool b = (inj & EMU_PAD_B) != 0;
+        bool left = (inj & EMU_PAD_LEFT) != 0;
+        bool right = (inj & EMU_PAD_RIGHT) != 0;
+        if (sel && a && !b) {
+            p->save_chord = true;
+        }
+        if (sel && b && !a) {
+            p->load_chord = true;
+        }
+        if (st && left && !right && !a && !b) {
+            p->slot_dec_chord = true;
+        }
+        if (st && right && !left && !a && !b) {
+            p->slot_inc_chord = true;
+        }
+        if (a && st) {
+            p->exit_chord = true;
+        }
+    }
 }
 
 static inline uint32_t emu_pad_joy(const emu_pad_t *p)

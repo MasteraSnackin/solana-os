@@ -262,6 +262,13 @@ rom_t *rom_loadfile(const char *filename)
       fclose(fp);
    }
 
+   /* Soft-apply sibling .ips in RAM before iNES parse (Solana OS / Retro-Go). */
+   if (data && size > 0 && filename)
+   {
+      extern void nesemu_ips_softpatch(uint8 *data, size_t size, const char *path);
+      nesemu_ips_softpatch(data, (size_t)size, filename);
+   }
+
    // Just in case. Will ne a NO-OP if nothing is loaded
    rom_free();
 

@@ -12,6 +12,7 @@
 #include "freertos/task.h"
 #include "core/os.h"
 #include "core/os_mem.h"
+#include "apps/emu_ips.h"
 #include "apps/emu_pad.h"
 #include "nesemu_host.h"
 
@@ -43,6 +44,20 @@ static int s_skip_i;
 static uint8_t *s_sram_snap;
 static size_t s_sram_bytes;
 static bool s_save_dirty;
+
+/* Called from vendor rom_loadfile after fread, before iNES parse. */
+void nesemu_ips_softpatch(uint8_t *data, size_t size, const char *path)
+{
+    const char *err = NULL;
+    emu_ips_status_t st = emu_ips_apply_sibling(path, data, size, &err);
+    if (st == EMU_IPS_OK) {
+        os_toast("IPS applied");
+        ESP_LOGI(TAG, "IPS applied to %s", path ? path : "?");
+    } else if (st == EMU_IPS_BAD) {
+        os_toast(err && err[0] ? err : "IPS bad");
+        ESP_LOGW(TAG, "IPS failed for %s: %s", path ? path : "?", err ? err : "?");
+    }
+}
 
 static int joy_to_nes(uint32_t joy)
 {

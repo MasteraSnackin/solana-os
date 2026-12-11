@@ -13,12 +13,79 @@
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "apps/emu_ips.h"
+#include "core/os.h"
 #if defined(HAVE_DYNAREC) && defined(MMAP_JIT_CACHE)
 #include "esp_mmu_map.h"
 #include "hal/mmu_types.h"
 #include "esp_cache.h"
 #endif
 static const char *TAG = "gpsp";
+
+static bool gba_ips_poke(void *ud, uint32_t offset, const uint8_t *src, uint32_t len)
+{
+    (void)ud;
+    while (len) {
+        u32 page = offset >> 15;
+        u32 within = offset & 0x7FFFu;
+        u32 n = len;
+        if (n > 0x8000u - within) {
+            n = 0x8000u - within;
+        }
+        u8 *p = load_gamepak_page(page);
+        if (!p || !src) {
+            return false;
+        }
+        memcpy(p + within, src, n);
+        src += n;
+        offset += n;
+        len -= n;
+    }
+    return true;
+}
+
+static bool gba_ips_fill(void *ud, uint32_t offset, uint8_t value, uint32_t len)
+{
+    (void)ud;
+    while (len) {
+        u32 page = offset >> 15;
+        u32 within = offset & 0x7FFFu;
+        u32 n = len;
+        if (n > 0x8000u - within) {
+            n = 0x8000u - within;
+        }
+        u8 *p = load_gamepak_page(page);
+        if (!p) {
+            return false;
+        }
+        memset(p + within, value, n);
+        offset += n;
+        len -= n;
+    }
+    return true;
+}
+
+static void gba_ips_softpatch(const char *rom_path)
+{
+    const char *err = NULL;
+    if (!emu_ips_sibling_exists(rom_path)) {
+        return;
+    }
+    if (gamepak_must_swap()) {
+        os_toast("IPS needs more RAM");
+        ESP_LOGW(TAG, "IPS skipped (ROM larger than buffers)");
+        return;
+    }
+    emu_ips_status_t st = emu_ips_apply_sibling_paged(
+        rom_path, (size_t)gamepak_size, gba_ips_poke, gba_ips_fill, NULL, &err);
+    if (st == EMU_IPS_OK) {
+        os_toast("IPS applied");
+        ESP_LOGI(TAG, "IPS applied to %s", rom_path);
+    } else if (st == EMU_IPS_BAD) {
+        os_toast(err && err[0] ? err : "IPS bad");
+        ESP_LOGW(TAG, "IPS failed: %s", err ? err : "?");
+    }
+}
 #endif
 
 /* Variables normally provided by libretro.c */
@@ -187,6 +254,9 @@ int gpsp_load_rom(const char *rom_path)
 #endif
         return -1;
     }
+#ifdef ESP_PLATFORM
+    gba_ips_softpatch(rom_path);
+#endif
     ESP_LOGI(TAG, "Gamepak loaded, calling reset_gba()");
 
     ESP_LOGI(TAG, "selected_boot_mode=%d (boot_game=%d)", selected_boot_mode, boot_game);

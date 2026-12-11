@@ -1,7 +1,8 @@
 #pragma once
 
-// Shared save-state slot helpers for gbemu / nesemu / snesemu.
+// Shared save-state slot helpers for gbemu / nesemu / snesemu / gbaemu.
 // Files sit next to the ROM as <basename>.ss0 … <basename>.ss9 on the SD card.
+// Matching thumbnails are <basename>.th0 … <basename>.th9 (see emu_thumb.h).
 
 #include <stdbool.h>
 #include <stdio.h>

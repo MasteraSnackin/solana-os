@@ -58,6 +58,7 @@
 #include "apps/emu_cover.h"
 #include "apps/emu_pad.h"
 #include "apps/emu_state.h"
+#include "apps/emu_thumb.h"
 #include "apps/rom_browser.h"
 #include "snesemu_host.h"
 
@@ -113,6 +114,7 @@ static EXT_RAM_BSS_ATTR rom_browser_t s_browser;
 static char s_play_path[PATH_MAX_LEN];
 static char s_sav_path[PATH_MAX_LEN];
 static emu_pad_t s_pad;
+static const uint16_t *s_last_fb;
 
 static void sav_from_rom(char *sav, size_t n, const char *rom)
 {
@@ -136,9 +138,12 @@ static uint32_t joypad(void)
 static void toast_slot(void)
 {
     char msg[28];
-    snprintf(msg, sizeof(msg), "Slot %d%s", s_state_slot,
-             emu_state_exists(s_play_path, s_state_slot) ? "" : " (empty)");
+    bool used = emu_state_exists(s_play_path, s_state_slot);
+    snprintf(msg, sizeof(msg), "Slot %d%s", s_state_slot, used ? "" : " (empty)");
     os_toast(msg);
+    if (used) {
+        (void)emu_thumb_show_lcd(s_play_path, s_state_slot);
+    }
 }
 
 static void toast_state(bool save, bool ok)
@@ -183,7 +188,14 @@ static void chords(int64_t now)
             char path[PATH_MAX_LEN];
             emu_state_path(path, sizeof(path), s_play_path, s_state_slot);
             if (s_pad.save_chord) {
-                toast_state(true, snes_core_state_save(path));
+                bool ok = snes_core_state_save(path);
+                if (ok && s_last_fb) {
+                    (void)emu_thumb_save(s_play_path, s_state_slot, s_last_fb,
+                                         SNES_WIDTH, SNES_HEIGHT, SNES_FB_STRIDE);
+                } else if (!ok) {
+                    emu_thumb_remove(s_play_path, s_state_slot);
+                }
+                toast_state(true, ok);
             } else {
                 toast_state(false, snes_core_state_load(path));
             }
@@ -510,6 +522,7 @@ static void emu_task(void *arg)
     int emulated = 0, shown = 0, late = 0, stalls = 0;
     s_have_picture = false;
     s_fb_nonblack = 0;
+    s_last_fb = NULL;
     while (!s_quit) {
         int64_t now = esp_timer_get_time();
         emu_pad_sample(&s_pad);
@@ -521,6 +534,9 @@ static void emu_task(void *arg)
         int n = snes_core_frame(joypad(), &fb);
         if (n > 0) {
             emulated += n;
+            if (fb) {
+                s_last_fb = fb;
+            }
             shown += present(fb);
             if (snes_core_save_dirty()) {
                 last_touch = now;
