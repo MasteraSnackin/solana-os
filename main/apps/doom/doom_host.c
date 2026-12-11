@@ -61,8 +61,10 @@ bool doom_core_boot(const char *wad_path)
     static char arg_nosound[] = "-nosound";
     static char arg_nomusic[] = "-nomusic";
     static char arg_nogui[] = "-nogui";
+    /* Tip 2318517 keep-all leaves ~6.5 MiB PSRAM free (NES/SNES EXT_RAM
+     * BSS). Zone at 6 MiB starves visplanes/openings (~126 KiB SPIRAM). */
     static char arg_mb[] = "-mb";
-    static char arg_mb_v[] = "6";
+    static char arg_mb_v[] = "4";
     // Skip title demos: badge has no easy Enter key, so land in E1M1 / MAP01.
     static char arg_warp[] = "-warp";
     static char arg_ep[] = "1";
