@@ -9,7 +9,7 @@
 
 #define GBA_WIDTH      240
 #define GBA_HEIGHT     160
-#define GBA_FB_STRIDE  256   // 44VBA pix buffer width; LVGL stride is this * 2
+#define GBA_FB_STRIDE  240   // gpSP / gbsp native pitch (was 256 for 44VBA)
 
 #ifdef __cplusplus
 extern "C" {

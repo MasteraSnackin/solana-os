@@ -1,12 +1,27 @@
 include(${CMAKE_CURRENT_LIST_DIR}/sources.cmake)
 
-# 44VBA (vba-next) is C++ and ESP-IDF-only. The web emulator project is C and
-# does not compile these; gbaemu_app.c stubs the core there.
+# Retro-Go gbsp (gpSP) GBA core — ESP-IDF only; gbaemu_app.c stubs on web.
+# Interpreter path on ESP32-C5 (no HAVE_DYNAREC / riscv stub).
+set(SOLANA_OS_GBA_VENDOR ${CMAKE_CURRENT_LIST_DIR}/apps/gbaemu/vendor/gbsp)
 set(SOLANA_OS_GBA_SRCS
     apps/gbaemu/gbaemu_host.cpp
-    apps/gbaemu/vendor/44vba/gba.cpp
-    apps/gbaemu/vendor/44vba/memory.cpp
-    apps/gbaemu/vendor/44vba/sound.cpp
+    apps/gbaemu/vendor/gbsp/gpsp_esp.c
+    apps/gbaemu/vendor/gbsp/gpsp_main.c
+    apps/gbaemu/vendor/gbsp/gba_memory.c
+    apps/gbaemu/vendor/gbsp/gba_cc_lut.c
+    apps/gbaemu/vendor/gbsp/sound.c
+    apps/gbaemu/vendor/gbsp/input.c
+    apps/gbaemu/vendor/gbsp/cheats.c
+    apps/gbaemu/vendor/gbsp/serial.c
+    apps/gbaemu/vendor/gbsp/serial_proto.c
+    apps/gbaemu/vendor/gbsp/rfu.c
+    apps/gbaemu/vendor/gbsp/gbp.c
+    apps/gbaemu/vendor/gbsp/savestate.c
+    apps/gbaemu/vendor/gbsp/gpsp_memory_alloc.c
+    apps/gbaemu/vendor/gbsp/memmap.c
+    apps/gbaemu/vendor/gbsp/bios_data.c
+    apps/gbaemu/vendor/gbsp/cpu.cc
+    apps/gbaemu/vendor/gbsp/video.cc
 )
 
 # Nofrendo NES core (Matthew Conte; Espressif esp32-nesemu port). ESP-IDF
@@ -191,17 +206,16 @@ set_source_files_properties(${WAMR_FILES} PROPERTIES COMPILE_OPTIONS "-Wno-forma
 
 set_property(SOURCE ${SOLANA_OS_GBA_SRCS} APPEND PROPERTY INCLUDE_DIRECTORIES
     ${CMAKE_CURRENT_LIST_DIR}/apps/gbaemu
-    ${CMAKE_CURRENT_LIST_DIR}/apps/gbaemu/vendor/44vba)
+    ${SOLANA_OS_GBA_VENDOR}
+    ${SOLANA_OS_GBA_VENDOR}/streams)
 # Size: stock 2.5.1 already ships WAMR; keep-all emulators must fit the 4 MB
 # OTA slot. Prefer -Os over -O3 for vendor cores (flash), keep playable speed.
+# gbsp: COLOR_16_BIT RGB565, ESP_PLATFORM, no dynarec on C5, ROM_BUFFER_SIZE=8.
 set_property(SOURCE ${SOLANA_OS_GBA_SRCS} APPEND PROPERTY COMPILE_OPTIONS
-    -Os -fno-exceptions -fno-rtti -Wno-error
-    -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable
-    -Wno-sign-compare -Wno-implicit-fallthrough -Wno-maybe-uninitialized
-    -Wno-type-limits -Wno-missing-field-initializers -Wno-format
-    -Wno-deprecated-copy
+    -Os -fno-exceptions -fno-rtti -Wno-error -w
     -DFRONTEND_SUPPORTS_RGB565 -DHAVE_STDINT_H -DINLINE=inline -DLSB_FIRST
-    -DUSE_FRAME_SKIP -DUSE_TWEAKS -DGBA_MUTE_AUDIO)
+    -DCOLOR_16_BIT -DCOLOR_5_6_5 -DNDEBUG -DHAVE_STRLCPY -DESP_PLATFORM
+    -DSMALL_TRANSLATION_CACHE -DROM_BUFFER_SIZE=8)
 
 set_property(SOURCE ${SOLANA_OS_SNES_SRCS} APPEND PROPERTY INCLUDE_DIRECTORIES
     ${CMAKE_CURRENT_LIST_DIR}/apps/snesemu
