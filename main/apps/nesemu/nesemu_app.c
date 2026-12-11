@@ -816,7 +816,7 @@ static bool key(os_key_t k, bool repeat)
 const os_app_t app_nesemu = {
     .id = "nesemu",
     .name = "NES",
-    .symbol = LV_SYMBOL_PLAY,
+    .icon = &icon_nes,
     .accent = COL_GREEN,
     .on_enter = enter,
     .on_exit = leave,

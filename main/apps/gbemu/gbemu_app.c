@@ -1051,7 +1051,7 @@ static bool key(os_key_t k, bool repeat)
 const os_app_t app_gbemu = {
     .id = "gbemu",
     .name = "Game Boy",
-    .symbol = LV_SYMBOL_PLAY,
+    .icon = &icon_gb,
     .accent = COL_GREEN,
     .on_enter = enter,
     .on_exit = leave,

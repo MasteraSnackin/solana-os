@@ -552,7 +552,7 @@ static bool on_key(os_key_t k, bool repeat)
 const os_app_t app_calc = {
     .id = "calc",
     .name = "Calculator",
-    .symbol = LV_SYMBOL_EDIT,
+    .icon = &icon_calc,
     .accent = TOY_RED,
     .on_enter = enter,
     .on_exit = leave,

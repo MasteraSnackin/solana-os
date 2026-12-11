@@ -834,7 +834,7 @@ static bool key(os_key_t k, bool repeat)
 const os_app_t app_browser = {
     .id = "browser",
     .name = "Browser",
-    .symbol = LV_SYMBOL_HOME,
+    .icon = &icon_browser,
     .accent = T_BLUE,
     .on_enter = enter,
     .on_exit = leave,

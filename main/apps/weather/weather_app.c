@@ -1286,7 +1286,7 @@ static bool key(os_key_t k, bool repeat)
 const os_app_t app_weather = {
     .id = "weather",
     .name = "Weather",
-    .symbol = LV_SYMBOL_REFRESH,
+    .icon = &icon_weather,
     .accent = COL_AQUA,
     .on_enter = enter,
     .on_exit = leave,

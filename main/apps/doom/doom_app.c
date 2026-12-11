@@ -621,7 +621,7 @@ static bool key(os_key_t k, bool repeat)
 const os_app_t app_doom = {
     .id = "doom",
     .name = "Doom",
-    .symbol = LV_SYMBOL_PLAY,
+    .icon = &icon_doom,
     .accent = T_RED,
     .on_enter = enter,
     .on_exit = leave,

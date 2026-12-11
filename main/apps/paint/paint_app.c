@@ -401,7 +401,7 @@ static void on_tick(void)
 const os_app_t app_paint = {
     .id = "paint",
     .name = "Paint",
-    .symbol = LV_SYMBOL_EDIT,
+    .icon = &icon_paint,
     .accent = COL_PINK,
     .on_enter = enter,
     .on_exit = on_leave,

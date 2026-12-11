@@ -767,7 +767,7 @@ static bool key(os_key_t k, bool repeat)
 const os_app_t app_gbaemu = {
     .id = "gbaemu",
     .name = "Game Boy Advance",
-    .symbol = LV_SYMBOL_PLAY,
+    .icon = &icon_gba,
     .accent = COL_GREEN,
     .on_enter = enter,
     .on_exit = leave,

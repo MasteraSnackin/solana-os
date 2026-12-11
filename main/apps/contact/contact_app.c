@@ -200,7 +200,7 @@ static bool on_key(os_key_t k, bool repeat)
 const os_app_t app_contact = {
     .id = "contact",
     .name = "Contact",
-    .symbol = LV_SYMBOL_HOME,
+    .icon = &icon_contact,
     .accent = COL_AQUA,
     .on_enter = on_enter,
     .on_exit = leave,

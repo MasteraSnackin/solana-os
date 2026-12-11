@@ -204,7 +204,7 @@ static bool on_key(os_key_t k, bool repeat)
 const os_app_t app_settings = {
     .id = "settings",
     .name = "Settings",
-    .symbol = LV_SYMBOL_LIST,
+    .icon = &icon_settings,
     .accent = COL_BLUE,
     .on_enter = enter,
     .on_key = on_key,

@@ -156,6 +156,9 @@ set(SOLANA_OS_SRCS
     assets/sol_cyr_12.c assets/sol_cyr_14.c assets/sol_cyr_20.c assets/sol_cyr_32.c
     assets/img_logomark_16.c assets/img_logomark_40.c assets/img_logomark_72.c
     assets/img_foundation.c assets/img_foundation_black.c
+    assets/icon_gb.c assets/icon_gba.c assets/icon_nes.c assets/icon_snes.c
+    assets/icon_doom.c assets/icon_settings.c assets/icon_calc.c assets/icon_paint.c
+    assets/icon_browser.c assets/icon_weather.c assets/icon_timer.c assets/icon_contact.c
 )
 
 set(SOLANA_OS_DEVICE_SRCS

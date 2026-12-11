@@ -816,7 +816,7 @@ static bool key(os_key_t k, bool repeat)
 const os_app_t app_snesemu = {
     .id = "snesemu",
     .name = "Super Nintendo",
-    .symbol = LV_SYMBOL_PLAY,
+    .icon = &icon_snes,
     .accent = COL_GREEN,
     .on_enter = enter,
     .on_exit = leave,

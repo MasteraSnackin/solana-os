@@ -913,7 +913,7 @@ static bool on_key(os_key_t k, bool repeat)
 const os_app_t app_timer = {
     .id = "timer",
     .name = "Timer",
-    .symbol = LV_SYMBOL_REFRESH,
+    .icon = &icon_timer,
     .accent = T_YELLOW,
     .on_enter = enter,
     .on_exit = leave,

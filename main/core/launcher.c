@@ -61,10 +61,13 @@ static void style_tile(int slot, const os_app_t *app, bool focused)
     if (app->symbol) {
         lv_obj_set_style_text_color(s_icons[slot], ui_col(focused ? COL_BG : app->accent), 0);
     } else {
-        // A colour logo on the green tile is low contrast; show it as the
-        // brand's solid black variant instead.
-        lv_obj_set_style_image_recolor(s_icons[slot], ui_col(COL_BG), 0);
-        lv_obj_set_style_image_recolor_opa(s_icons[slot], focused ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        // Mono launcher glyphs (white+alpha) recolor like symbols. About's
+        // Solana logomark stays colourful until focus, then goes solid black.
+        bool brand = (app->icon == &img_logomark_40);
+        lv_obj_set_style_image_recolor(s_icons[slot],
+                                       ui_col(focused ? COL_BG : app->accent), 0);
+        lv_obj_set_style_image_recolor_opa(s_icons[slot],
+                                           (focused || !brand) ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
 }
 
