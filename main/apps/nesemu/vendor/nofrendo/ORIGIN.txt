@@ -1,0 +1,4 @@
+Retro-Go nofrendo (ducalex/retro-go retro-core/components/nofrendo).
+Upstream tip used: local /Users/darkcomet/Documents/work/retro-go @ 4ced120.
+LGPL-2. Matthew Conte Nofrendo heavily modified for Retro-Go.
+Vendored for Solana OS nesemu on ESP32-C5. Database stubbed for flash.

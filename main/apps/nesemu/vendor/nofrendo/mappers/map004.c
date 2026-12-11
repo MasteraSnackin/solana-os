@@ -3,267 +3,304 @@
 **
 **
 ** This program is free software; you can redistribute it and/or
-** modify it under the terms of version 2 of the GNU Library General 
+** modify it under the terms of version 2 of the GNU Library General
 ** Public License as published by the Free Software Foundation.
 **
-** This program is distributed in the hope that it will be useful, 
+** This program is distributed in the hope that it will be useful,
 ** but WITHOUT ANY WARRANTY; without even the implied warranty of
-** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU 
-** Library General Public License for more details.  To obtain a 
-** copy of the GNU Library General Public License, write to the Free 
+** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+** Library General Public License for more details.  To obtain a
+** copy of the GNU Library General Public License, write to the Free
 ** Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 **
 ** Any permitted reproduction of these routines, in whole or in part,
 ** must bear this legend.
 **
 **
-** map4.c
+** map004.c: MMC3 mapper interface
 **
-** mapper 4 interface
-** $Id: map004.c,v 1.2 2001/04/27 14:37:11 neil Exp $
 */
 
-#include <noftypes.h>
-#include <nes_mmc.h>
-#include <nes.h>
-#include <libsnss.h>
+#include "nes/nes.h"
 
 static struct
 {
-   int counter, latch;
-   bool enabled, reset;
+    uint8 counter;
+    uint8 latch;
+    uint8 enabled;
 } irq;
 
-static uint8 reg;
-static uint8 command;
+static uint32 reg8000;
 static uint16 vrombase;
+static bool fourscreen;
 
-/* mapper 4: MMC3 */
-static void map4_write(uint32 address, uint8 value)
+
+static void map_write(uint32 address, uint8 value)
 {
-   switch (address & 0xE001)
-   {
-   case 0x8000:
-      command = value;
-      vrombase = (command & 0x80) ? 0x1000 : 0x0000;
-      
-      if (reg != (value & 0x40))
-      {
-         if (value & 0x40)
-            mmc_bankrom(8, 0x8000, (mmc_getinfo()->rom_banks * 2) - 2);
-         else
-            mmc_bankrom(8, 0xC000, (mmc_getinfo()->rom_banks * 2) - 2);
-      }
-      reg = value & 0x40;
-      break;
+    switch (address & 0xE001)
+    {
+    case 0x8000:
+        reg8000 = value;
+        vrombase = (value & 0x80) ? 0x1000 : 0x0000;
+        mmc_bankrom(8, (value & 0x40) ? 0x8000 : 0xC000, -2);
+        break;
 
-   case 0x8001:
-      switch (command & 0x07)
-      {
-      case 0:
-         value &= 0xFE;
-         mmc_bankvrom(1, vrombase ^ 0x0000, value);
-         mmc_bankvrom(1, vrombase ^ 0x0400, value + 1);
-         break;
+    case 0x8001:
+        switch (reg8000 & 0x07)
+        {
+        case 0:
+            value &= 0xFE;
+            mmc_bankvrom(1, vrombase ^ 0x0000, value);
+            mmc_bankvrom(1, vrombase ^ 0x0400, value + 1);
+            break;
 
-      case 1:
-         value &= 0xFE;
-         mmc_bankvrom(1, vrombase ^ 0x0800, value);
-         mmc_bankvrom(1, vrombase ^ 0x0C00, value + 1);
-         break;
+        case 1:
+            value &= 0xFE;
+            mmc_bankvrom(1, vrombase ^ 0x0800, value);
+            mmc_bankvrom(1, vrombase ^ 0x0C00, value + 1);
+            break;
 
-      case 2:
-         mmc_bankvrom(1, vrombase ^ 0x1000, value);
-         break;
+        case 2:
+            mmc_bankvrom(1, vrombase ^ 0x1000, value);
+            break;
 
-      case 3:
-         mmc_bankvrom(1, vrombase ^ 0x1400, value);
-         break;
+        case 3:
+            mmc_bankvrom(1, vrombase ^ 0x1400, value);
+            break;
 
-      case 4:
-         mmc_bankvrom(1, vrombase ^ 0x1800, value);
-         break;
+        case 4:
+            mmc_bankvrom(1, vrombase ^ 0x1800, value);
+            break;
 
-      case 5:
-         mmc_bankvrom(1, vrombase ^ 0x1C00, value);
-         break;
+        case 5:
+            mmc_bankvrom(1, vrombase ^ 0x1C00, value);
+            break;
 
-      case 6:
-         mmc_bankrom(8, (command & 0x40) ? 0xC000 : 0x8000, value);
-         break;
+        case 6:
+            mmc_bankrom(8, (reg8000 & 0x40) ? 0xC000 : 0x8000, value);
+            break;
 
-      case 7:
-         mmc_bankrom(8, 0xA000, value);
-         break;
-      }
-      break;
+        case 7:
+            mmc_bankrom(8, 0xA000, value);
+            break;
+        }
+        break;
 
-   case 0xA000:
-      /* four screen mirroring crap */
-      if (0 == (mmc_getinfo()->flags & ROM_FLAG_FOURSCREEN))
-      {
-         if (value & 1)
-            ppu_mirror(0, 0, 1, 1); /* horizontal */
-         else
-            ppu_mirror(0, 1, 0, 1); /* vertical */
-      }
-      break;
+    case 0xA000:
+        if (fourscreen)
+            ppu_setmirroring(PPU_MIRROR_FOUR);
+        else if (value & 1)
+            ppu_setmirroring(PPU_MIRROR_HORI);
+        else
+            ppu_setmirroring(PPU_MIRROR_VERT);
+        break;
 
-   case 0xA001:
-      /* Save RAM enable / disable */
-      /* Messes up Startropics I/II if implemented -- bah */
-      break;
+    case 0xA001:
+        /* Save RAM enable / disable */
+        /* Messes up Startropics I/II if implemented -- bah */
+        break;
 
-   case 0xC000:
-      irq.latch = value;
-//      if (irq.reset)
-//         irq.counter = irq.latch;
-      break;
+    case 0xC000:
+        irq.latch = value; //  - 1
+        break;
 
-   case 0xC001:
-      irq.reset = true;
-      irq.counter = irq.latch;
-      break;
+    case 0xC001:
+        irq.counter = 0; // Trigger reload
+        break;
 
-   case 0xE000:
-      irq.enabled = false;
-//      if (irq.reset)
-//         irq.counter = irq.latch;
-      break;
+    case 0xE000:
+        irq.enabled = false;
+        break;
 
-   case 0xE001:
-      irq.enabled = true;
-//      if (irq.reset)
-//         irq.counter = irq.latch;
-      break;
+    case 0xE001:
+        irq.enabled = true;
+        break;
 
-   default:
-      break;
-   }
-
-   if (true == irq.reset)
-      irq.counter = irq.latch;
+    default:
+        MESSAGE_DEBUG("map004: unhandled write: address=%p, value=0x%x\n", (void*)address, value);
+        break;
+    }
 }
 
-static void map4_hblank(int vblank)
+static void map_hblank(nes_t *nes)
 {
-   if (vblank)
-      return;
+    if (nes->scanline > 240)
+        return;
 
-   if (ppu_enabled())
-   {
-      if (irq.counter >= 0)
-      {
-         irq.reset = false;
-         irq.counter--;
+    if (!ppu_enabled())
+        return;
 
-         if (irq.counter < 0)
-         {
-            if (irq.enabled)
-            {
-               irq.reset = true;
-               nes_irq();
-            }
-         }
-      }
-   }
+    if (irq.counter == 0)
+        irq.counter = irq.latch;
+    else
+        irq.counter--;
+
+    if (irq.enabled && irq.counter == 0)
+        nes6502_irq();
 }
 
-static void map4_getstate(SnssMapperBlock *state)
+static void map_getstate(uint8 *state)
 {
-   state->extraData.mapper4.irqCounter = irq.counter;
-   state->extraData.mapper4.irqLatchCounter = irq.latch;
-   state->extraData.mapper4.irqCounterEnabled = irq.enabled;
-   state->extraData.mapper4.last8000Write = command;
+    state[0] = irq.counter;
+    state[1] = irq.latch;
+    state[2] = irq.enabled;
+    state[3] = reg8000;
 }
 
-static void map4_setstate(SnssMapperBlock *state)
+static void map_setstate(uint8 *state)
 {
-   irq.counter = state->extraData.mapper4.irqCounter;
-   irq.latch = state->extraData.mapper4.irqLatchCounter;
-   irq.enabled = state->extraData.mapper4.irqCounterEnabled;
-   command = state->extraData.mapper4.last8000Write;
+    irq.counter =state[0];
+    irq.latch = state[1];
+    irq.enabled = state[2];
+    map_write(0x8000, state[3]);
 }
 
-static void map4_init(void)
+static void map_init(rom_t *cart)
 {
-   irq.counter = irq.latch = 0;
-   irq.enabled = irq.reset = false;
-   reg = command = 0;
-   vrombase = 0x0000;
+    irq.enabled = irq.counter = irq.latch = 0;
+    reg8000 = vrombase = 0;
+    fourscreen = cart->fourscreen;
+
+    // This is a very bad, and hopefully temporary, hack.
+    if (cart->mapper_number != 4)
+    {
+        if (cart->chr_rom_banks > 0)
+        {
+            MESSAGE_INFO("Using MMC3 variant, growing CHR-RAM to match CHR-ROM...\n");
+            cart->chr_ram = realloc(cart->chr_ram, 0x2000 * cart->chr_rom_banks);
+            cart->chr_ram_banks = cart->chr_rom_banks;
+            // This will prevent re-triggering on reset as well as make CHR_ANY=>CHR_RAM
+            cart->chr_rom_banks = 0;
+        }
+        memcpy(cart->chr_ram, cart->chr_rom, 0x2000 * cart->chr_ram_banks);
+        mmc_bankchr(8, 0x0000, 0, CHR_RAM);
+    }
 }
 
-static map_memwrite map4_memwrite[] =
-{
-   { 0x8000, 0xFFFF, map4_write },
-   {     -1,     -1, NULL }
-};
 
 mapintf_t map4_intf =
 {
-   4, /* mapper number */
-   "MMC3", /* mapper name */
-   map4_init, /* init routine */
-   NULL, /* vblank callback */
-   map4_hblank, /* hblank callback */
-   map4_getstate, /* get state (snss) */
-   map4_setstate, /* set state (snss) */
-   NULL, /* memory read structure */
-   map4_memwrite, /* memory write structure */
-   NULL /* external sound device */
+    .number     = 4,
+    .name       = "MMC3",
+    .init       = map_init,
+    .vblank     = NULL,
+    .hblank     = map_hblank,
+    .get_state  = map_getstate,
+    .set_state  = map_setstate,
+    .mem_read   = {},
+    .mem_write  = {
+        { 0x8000, 0xFFFF, map_write }
+    },
 };
 
-/*
-** $Log: map004.c,v $
-** Revision 1.2  2001/04/27 14:37:11  neil
-** wheeee
-**
-** Revision 1.1  2001/04/27 12:54:40  neil
-** blah
-**
-** Revision 1.1.1.1  2001/04/27 07:03:54  neil
-** initial
-**
-** Revision 1.2  2000/11/26 15:40:49  matt
-** hey, it actually works now
-**
-** Revision 1.1  2000/10/24 12:19:32  matt
-** changed directory structure
-**
-** Revision 1.12  2000/10/23 15:53:27  matt
-** suppressed warnings
-**
-** Revision 1.11  2000/10/22 19:17:46  matt
-** mapper cleanups galore
-**
-** Revision 1.10  2000/10/22 15:03:13  matt
-** simplified mirroring
-**
-** Revision 1.9  2000/10/21 19:33:38  matt
-** many more cleanups
-**
-** Revision 1.8  2000/10/10 13:58:17  matt
-** stroustrup squeezing his way in the door
-**
-** Revision 1.7  2000/10/08 18:05:44  matt
-** kept old version around, just in case....
-**
-** Revision 1.6  2000/07/15 23:52:19  matt
-** rounded out a bunch more mapper interfaces
-**
-** Revision 1.5  2000/07/10 13:51:25  matt
-** using generic nes_irq() routine now
-**
-** Revision 1.4  2000/07/10 05:29:03  matt
-** cleaned up some mirroring issues
-**
-** Revision 1.3  2000/07/06 02:48:43  matt
-** clearly labelled structure members
-**
-** Revision 1.2  2000/07/05 05:04:39  matt
-** minor modifications
-**
-** Revision 1.1  2000/07/04 23:11:45  matt
-** initial revision
-**
-*/
+
+mapintf_t map74_intf =
+{
+    .number     = 74,
+    .name       = "MMC3-Alt",
+    .init       = map_init,
+    .vblank     = NULL,
+    .hblank     = map_hblank,
+    .get_state  = map_getstate,
+    .set_state  = map_setstate,
+    .mem_read   = {},
+    .mem_write  = {
+        { 0x8000, 0xFFFF, map_write }
+    },
+};
+
+
+mapintf_t map119_intf =
+{
+    .number     = 119,
+    .name       = "MMC3-Alt",
+    .init       = map_init,
+    .vblank     = NULL,
+    .hblank     = map_hblank,
+    .get_state  = map_getstate,
+    .set_state  = map_setstate,
+    .mem_read   = {},
+    .mem_write  = {
+        { 0x8000, 0xFFFF, map_write }
+    },
+};
+
+
+mapintf_t map176_intf =
+{
+    .number     = 176,
+    .name       = "MMC3-Alt",
+    .init       = map_init,
+    .vblank     = NULL,
+    .hblank     = map_hblank,
+    .get_state  = map_getstate,
+    .set_state  = map_setstate,
+    .mem_read   = {},
+    .mem_write  = {
+        { 0x8000, 0xFFFF, map_write }
+    },
+};
+
+
+mapintf_t map191_intf =
+{
+    .number     = 191,
+    .name       = "MMC3-Alt",
+    .init       = map_init,
+    .vblank     = NULL,
+    .hblank     = map_hblank,
+    .get_state  = map_getstate,
+    .set_state  = map_setstate,
+    .mem_read   = {},
+    .mem_write  = {
+        { 0x8000, 0xFFFF, map_write }
+    },
+};
+
+
+mapintf_t map192_intf =
+{
+    .number     = 192,
+    .name       = "MMC3-Alt",
+    .init       = map_init,
+    .vblank     = NULL,
+    .hblank     = map_hblank,
+    .get_state  = map_getstate,
+    .set_state  = map_setstate,
+    .mem_read   = {},
+    .mem_write  = {
+        { 0x8000, 0xFFFF, map_write }
+    },
+};
+
+
+mapintf_t map194_intf =
+{
+    .number     = 194,
+    .name       = "MMC3-Alt",
+    .init       = map_init,
+    .vblank     = NULL,
+    .hblank     = map_hblank,
+    .get_state  = map_getstate,
+    .set_state  = map_setstate,
+    .mem_read   = {},
+    .mem_write  = {
+        { 0x8000, 0xFFFF, map_write }
+    },
+};
+
+
+mapintf_t map195_intf =
+{
+    .number     = 195,
+    .name       = "MMC3-Alt",
+    .init       = map_init,
+    .vblank     = NULL,
+    .hblank     = map_hblank,
+    .get_state  = map_getstate,
+    .set_state  = map_setstate,
+    .mem_read   = {},
+    .mem_write  = {
+        { 0x8000, 0xFFFF, map_write }
+    },
+};

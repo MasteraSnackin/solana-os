@@ -24,43 +24,28 @@ set(SOLANA_OS_GBA_SRCS
     apps/gbaemu/vendor/gbsp/video.cc
 )
 
-# Nofrendo NES core (Matthew Conte; Espressif esp32-nesemu port). ESP-IDF
-# only; nesemu_app.c stubs the core on the web emulator. Sound muted.
+# Retro-Go nofrendo NES core. ESP-IDF only; nesemu_app.c stubs on web.
+# Sound buffered but unused (mute). Database stubbed for 4 MB OTA fit.
 set(SOLANA_OS_NES_VENDOR ${CMAKE_CURRENT_LIST_DIR}/apps/nesemu/vendor/nofrendo)
 set(SOLANA_OS_NES_SRCS
     apps/nesemu/nesemu_host.c
-    ${SOLANA_OS_NES_VENDOR}/bitmap.c
-    ${SOLANA_OS_NES_VENDOR}/config.c
-    ${SOLANA_OS_NES_VENDOR}/cpu/nes6502.c
-    ${SOLANA_OS_NES_VENDOR}/event.c
-    ${SOLANA_OS_NES_VENDOR}/gui.c
-    ${SOLANA_OS_NES_VENDOR}/gui_elem.c
-    ${SOLANA_OS_NES_VENDOR}/intro.c
-    ${SOLANA_OS_NES_VENDOR}/libsnss/libsnss.c
-    ${SOLANA_OS_NES_VENDOR}/log.c
-    ${SOLANA_OS_NES_VENDOR}/memguard.c
-    ${SOLANA_OS_NES_VENDOR}/pcx.c
-    ${SOLANA_OS_NES_VENDOR}/vid_drv.c
-    ${SOLANA_OS_NES_VENDOR}/nes/mmclist.c
+    ${SOLANA_OS_NES_VENDOR}/nofrendo.c
+    ${SOLANA_OS_NES_VENDOR}/nes/apu.c
+    ${SOLANA_OS_NES_VENDOR}/nes/cpu.c
+    ${SOLANA_OS_NES_VENDOR}/nes/input.c
+    ${SOLANA_OS_NES_VENDOR}/nes/mem.c
+    ${SOLANA_OS_NES_VENDOR}/nes/mmc.c
     ${SOLANA_OS_NES_VENDOR}/nes/nes.c
-    ${SOLANA_OS_NES_VENDOR}/nes/nes_mmc.c
-    ${SOLANA_OS_NES_VENDOR}/nes/nes_pal.c
-    ${SOLANA_OS_NES_VENDOR}/nes/nes_ppu.c
-    ${SOLANA_OS_NES_VENDOR}/nes/nes_rom.c
-    ${SOLANA_OS_NES_VENDOR}/nes/nesinput.c
-    ${SOLANA_OS_NES_VENDOR}/nes/nesstate.c
-    ${SOLANA_OS_NES_VENDOR}/sndhrdw/fds_snd.c
-    ${SOLANA_OS_NES_VENDOR}/sndhrdw/mmc5_snd.c
-    ${SOLANA_OS_NES_VENDOR}/sndhrdw/nes_apu.c
-    ${SOLANA_OS_NES_VENDOR}/sndhrdw/vrcvisnd.c
+    ${SOLANA_OS_NES_VENDOR}/nes/ppu.c
+    ${SOLANA_OS_NES_VENDOR}/nes/rom.c
+    ${SOLANA_OS_NES_VENDOR}/nes/state.c
 )
-foreach(_map 000 001 002 003 004 005 007 008 009 011 015 016 018 019 024 032 033 034 040 041 042 046 050 064 065 066 070 073 075 078 079 085 087 093 094 099 160 229 231)
+foreach(_map 000 001 002 003 004 005 007 009 010 011 015 016 018 019 020 021 022 023 024 030 031 032 033 034 040 041 042 046 050 064 065 066 070 071 073 074 075 076 078 079 085 087 093 094 119 160 162 176 185 191 192 193 194 195 206 228 229 231)
     list(APPEND SOLANA_OS_NES_SRCS ${SOLANA_OS_NES_VENDOR}/mappers/map${_map}.c)
 endforeach()
-list(APPEND SOLANA_OS_NES_SRCS ${SOLANA_OS_NES_VENDOR}/mappers/mapvrc.c)
 
-# snes9x2002 C interpreter (PocketSNES). ESP-IDF only; snesemu_app.c stubs
-# the core on the web emulator. No ARM asm / ASMCPU / ASM_SPC700.
+# snes9x2002 C interpreter (PocketSNES) — Solana FPS winner vs RG snes9x2010.
+# ESP-IDF only; snesemu_app.c stubs the core on the web emulator.
 set(SOLANA_OS_SNES_VENDOR ${CMAKE_CURRENT_LIST_DIR}/apps/snesemu/vendor/snes9x2002)
 set(SOLANA_OS_SNES_SRCS
     apps/snesemu/snesemu_host.c
@@ -233,10 +218,7 @@ set_property(SOURCE ${SOLANA_OS_SNES_SRCS} APPEND PROPERTY COMPILE_OPTIONS
 set_property(SOURCE ${SOLANA_OS_NES_SRCS} APPEND PROPERTY INCLUDE_DIRECTORIES
     ${CMAKE_CURRENT_LIST_DIR}/apps/nesemu
     ${SOLANA_OS_NES_VENDOR}
-    ${SOLANA_OS_NES_VENDOR}/cpu
     ${SOLANA_OS_NES_VENDOR}/nes
-    ${SOLANA_OS_NES_VENDOR}/sndhrdw
-    ${SOLANA_OS_NES_VENDOR}/libsnss
     ${SOLANA_OS_NES_VENDOR}/mappers)
 set_property(SOURCE ${SOLANA_OS_NES_SRCS} APPEND PROPERTY COMPILE_OPTIONS
     -Os -Wno-error
@@ -244,7 +226,7 @@ set_property(SOURCE ${SOLANA_OS_NES_SRCS} APPEND PROPERTY COMPILE_OPTIONS
     -Wno-sign-compare -Wno-implicit-fallthrough -Wno-maybe-uninitialized
     -Wno-type-limits -Wno-missing-field-initializers -Wno-format
     -Wno-pointer-sign -Wno-strict-aliasing -Wno-old-style-declaration
-    -Wno-char-subscripts -Wno-attributes)
+    -Wno-char-subscripts -Wno-attributes -Wno-array-bounds)
 
 set_property(SOURCE ${SOLANA_OS_DOOM_SRCS} APPEND PROPERTY INCLUDE_DIRECTORIES
     ${CMAKE_CURRENT_LIST_DIR}/apps/doom

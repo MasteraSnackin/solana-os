@@ -1,7 +1,7 @@
 #pragma once
 
-// C API around the vendored Nofrendo NES core. The web emulator is C-only
-// and does not compile the core; those builds get stubs.
+// C API around the vendored Retro-Go Nofrendo NES core. The web emulator is
+// C-only and does not compile the core; those builds get stubs.
 
 #include <stdbool.h>
 #include <stddef.h>
