@@ -946,7 +946,11 @@ void os_start(void)
     if (bsp_buttons_start(on_buttons) != ESP_OK) {
         ESP_LOGE(TAG, "buttons unavailable; use the console 'key' command");
     }
-    xTaskCreate(os_task, "os", 6144, NULL, 4, &s_task);
+    /* Do not put this stack in PSRAM: flash-cache freeze asserts if the OS
+     * task runs from external RAM during SPI flash ops. */
+    if (xTaskCreate(os_task, "os", 6144, NULL, 4, &s_task) != pdPASS) {
+        ESP_LOGE(TAG, "os task create failed — launcher will stay blank");
+    }
 }
 
 void os_hold(const char *why)
