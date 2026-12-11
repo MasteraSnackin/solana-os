@@ -1,6 +1,10 @@
-// Ebook reader: plain .txt and simplified EPUB (ZIP + HTML) from microSD
-// (/sdcard/books or /sdcard/ebooks). D-pad scrolls, LEFT/RIGHT change font
-// size, last path + scroll + font persist in NVS.
+// Ebook reader: plain .txt, simplified EPUB (ZIP + HTML), and PDF page
+// rasters from microSD (/sdcard/books or /sdcard/ebooks). D-pad scrolls,
+// LEFT/RIGHT change font size (text) or page (PDF). Last path + scroll/page
+// + font persist in NVS.
+//
+// PDF: full layout engines don't fit ESP32-C5. Ebook opens .pdf when a
+// companion page set exists (<name>.pages.zip or <name>.pages/001.jpg…).
 
 #include <ctype.h>
 #include <dirent.h>
@@ -21,6 +25,7 @@
 #include "core/os.h"
 #include "core/os_mem.h"
 #include "core/ui.h"
+#include "ebook_pdf.h"
 #include "ebook_zip.h"
 
 static const char *TAG = "ebook";
@@ -42,7 +47,7 @@ static const lv_font_t *const k_fonts[FONT_COUNT] = {
 };
 static const char *const k_font_names[FONT_COUNT] = { "12", "14", "20" };
 
-typedef enum { V_PICKER, V_READ } view_t;
+typedef enum { V_PICKER, V_READ, V_PDF } view_t;
 
 static lv_obj_t *s_root, *s_hint, *s_msg, *s_scroll, *s_body, *s_title;
 static ui_list_t *s_list;
@@ -54,6 +59,7 @@ static char s_path[PATH_MAX_LEN];
 static EXT_RAM_BSS_ATTR char s_books[MAX_BOOKS][PATH_MAX_LEN];
 static int s_nbooks;
 static int32_t s_restore_y = -1;
+static ebook_pdf_t *s_pdf;
 
 static void show_picker(void);
 static void open_book(const char *path);
@@ -64,7 +70,8 @@ static void load_pos(char *path_out, size_t path_n, int *font, int32_t *scroll_y
 static bool is_book(const char *name)
 {
     const char *dot = strrchr(name, '.');
-    return dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".epub"));
+    return dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".epub") ||
+                   !strcasecmp(dot, ".pdf"));
 }
 
 static void scan_dir(const char *dir)
@@ -97,6 +104,14 @@ static void book_row(int i, ui_row_t *row, void *ctx)
     if (dot && !strcasecmp(dot, ".epub")) {
         strlcpy(row->sub, "EPUB", sizeof(row->sub));
         strlcpy(row->right, "epub", sizeof(row->right));
+    } else if (dot && !strcasecmp(dot, ".pdf")) {
+        int pages = ebook_pdf_page_count(s_books[i]);
+        if (pages > 0) {
+            snprintf(row->sub, sizeof(row->sub), "PDF · %d pg", pages);
+        } else {
+            strlcpy(row->sub, "PDF (need .pages)", sizeof(row->sub));
+        }
+        strlcpy(row->right, "pdf", sizeof(row->right));
     } else {
         strlcpy(row->sub, "Text", sizeof(row->sub));
         strlcpy(row->right, "txt", sizeof(row->right));
@@ -635,7 +650,9 @@ static void save_pos(void)
         return;
     }
     int32_t y = 0;
-    if (s_scroll) {
+    if (s_view == V_PDF && s_pdf) {
+        y = ebook_pdf_page(s_pdf);  // store 0-based page in "scroll"
+    } else if (s_scroll) {
         y = lv_obj_get_scroll_y(s_scroll);
     }
     nvs_handle_t h;
@@ -740,6 +757,10 @@ static void close_reader(void)
         s_scroll = NULL;
     }
     s_body = s_title = NULL;
+    if (s_pdf) {
+        ebook_pdf_close(s_pdf);
+        s_pdf = NULL;
+    }
     if (s_hint) {
         lv_obj_delete(s_hint);
         s_hint = NULL;
@@ -751,6 +772,35 @@ static void close_reader(void)
     show_picker();
 }
 
+static void set_pdf_hint(void)
+{
+    if (!s_hint || !s_pdf) {
+        return;
+    }
+    char buf[96];
+    snprintf(buf, sizeof(buf),
+             LV_SYMBOL_LEFT LV_SYMBOL_RIGHT " page %d/%d   SELECT next   CANCEL back",
+             ebook_pdf_page(s_pdf) + 1, ebook_pdf_pages(s_pdf));
+    lv_label_set_text(s_hint, buf);
+}
+
+static bool open_pdf(const char *path)
+{
+    int page = 0;
+    if (s_restore_y >= 0) {
+        page = (int)s_restore_y;
+        s_restore_y = -1;
+    }
+    s_pdf = ebook_pdf_open(s_root, path, page, OS_ROOT_W, VIEW_H);
+    if (!s_pdf) {
+        return false;
+    }
+    s_view = V_PDF;
+    s_hint = ui_hint(s_root, "");
+    set_pdf_hint();
+    return true;
+}
+
 static void open_book(const char *path)
 {
     clear_picker_ui();
@@ -760,10 +810,31 @@ static void open_book(const char *path)
     free(s_text);
     s_text = NULL;
     s_text_len = 0;
+    if (s_pdf) {
+        ebook_pdf_close(s_pdf);
+        s_pdf = NULL;
+    }
     strlcpy(s_path, path, sizeof(s_path));
 
     const char *dot = strrchr(path, '.');
     bool ok = false;
+    bool is_pdf = dot && !strcasecmp(dot, ".pdf");
+    if (is_pdf) {
+        if (s_msg) {
+            lv_obj_delete(s_msg);
+            s_msg = NULL;
+        }
+        ok = open_pdf(path);
+        if (!ok) {
+            os_toast("PDF needs .pages.zip");
+            show_picker();
+            return;
+        }
+        ESP_LOGI(TAG, "opened PDF %s page %d/%d", path,
+                 ebook_pdf_page(s_pdf) + 1, ebook_pdf_pages(s_pdf));
+        save_pos();
+        return;
+    }
     if (dot && !strcasecmp(dot, ".epub")) {
         ok = load_epub(path);
     } else {
@@ -794,7 +865,7 @@ static void show_picker(void)
     bsp_sd_info_t in;
     bsp_sd_get_info(&in);
     if (in.state != BSP_SD_MOUNTED) {
-        message("No microSD card.\nPut .txt / .epub in /books or /ebooks.");
+        message("No microSD card.\nPut .txt / .epub / .pdf in /books or /ebooks.");
         s_hint = ui_hint(s_root, "CANCEL exit");
         return;
     }
@@ -802,7 +873,7 @@ static void show_picker(void)
     scan_dir(BOOKS_DIR_B);
     ESP_LOGI(TAG, "picker %d books", s_nbooks);
     if (!s_nbooks) {
-        message("No books found.\nCopy .txt or .epub to /books or /ebooks.");
+        message("No books found.\nCopy .txt, .epub, or .pdf to /books or /ebooks.");
         s_hint = ui_hint(s_root, "CANCEL exit");
         return;
     }
@@ -853,8 +924,12 @@ static void enter(lv_obj_t *root)
 
 static void exit_app(void)
 {
-    if (s_view == V_READ) {
+    if (s_view == V_READ || s_view == V_PDF) {
         save_pos();
+    }
+    if (s_pdf) {
+        ebook_pdf_close(s_pdf);
+        s_pdf = NULL;
     }
     free(s_text);
     s_text = NULL;
@@ -890,7 +965,34 @@ static bool on_key(os_key_t key, bool repeat)
         return false;   // CANCEL / HOME → exit
     }
 
-    // Reader
+    if (s_view == V_PDF) {
+        if (!s_pdf) {
+            return false;
+        }
+        int page = ebook_pdf_page(s_pdf);
+        int pages = ebook_pdf_pages(s_pdf);
+        if (key == OS_KEY_LEFT || key == OS_KEY_UP) {
+            if (page > 0 && ebook_pdf_goto(s_pdf, page - 1)) {
+                set_pdf_hint();
+                save_pos();
+            }
+            return true;
+        }
+        if (key == OS_KEY_RIGHT || key == OS_KEY_DOWN || key == OS_KEY_SELECT) {
+            if (page + 1 < pages && ebook_pdf_goto(s_pdf, page + 1)) {
+                set_pdf_hint();
+                save_pos();
+            }
+            return true;
+        }
+        if (key == OS_KEY_BACK) {
+            close_reader();
+            return true;
+        }
+        return false;
+    }
+
+    // Text / EPUB reader
     if (key == OS_KEY_UP || key == OS_KEY_DOWN) {
         if (s_scroll) {
             lv_obj_scroll_by_bounded(s_scroll, 0, key == OS_KEY_DOWN ? -SCROLL_STEP : SCROLL_STEP,
