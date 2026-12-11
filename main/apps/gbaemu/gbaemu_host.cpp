@@ -6,6 +6,7 @@
 #ifndef SOLANA_OS_EMULATOR
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <stdint.h>
@@ -187,6 +188,64 @@ extern "C" void gba_core_save(const char *sav_path, bool force)
             os_toast("Save failed");
         }
     }
+}
+
+extern "C" bool gba_core_state_save(const char *path)
+{
+    if (!s_booted || !path || !path[0]) {
+        return false;
+    }
+    size_t need = gpsp_state_size();
+    uint8_t *buf = (uint8_t *)heap_caps_malloc(need, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        buf = (uint8_t *)heap_caps_malloc(need, MALLOC_CAP_8BIT);
+    }
+    if (!buf) {
+        ESP_LOGW(TAG, "state save OOM (%u)", (unsigned)need);
+        return false;
+    }
+    gpsp_save_state_buf(buf);
+    FILE *f = fopen(path, "wb");
+    bool ok = f && fwrite(buf, 1, need, f) == need;
+    if (f) {
+        fclose(f);
+    }
+    heap_caps_free(buf);
+    if (ok) {
+        ESP_LOGI(TAG, "state saved %s (%u)", path, (unsigned)need);
+    } else {
+        remove(path);
+        ESP_LOGW(TAG, "state save failed %s", path);
+    }
+    return ok;
+}
+
+extern "C" bool gba_core_state_load(const char *path)
+{
+    if (!s_booted || !path || !path[0]) {
+        return false;
+    }
+    size_t need = gpsp_state_size();
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return false;
+    }
+    uint8_t *buf = (uint8_t *)heap_caps_malloc(need, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        buf = (uint8_t *)heap_caps_malloc(need, MALLOC_CAP_8BIT);
+    }
+    bool ok = buf && fread(buf, 1, need, f) == need && gpsp_load_state_buf(buf);
+    fclose(f);
+    heap_caps_free(buf);
+    if (ok) {
+        if (s_save_snap && s_save_len) {
+            memcpy(s_save_snap, gamepak_backup, s_save_len);
+        }
+        ESP_LOGI(TAG, "state loaded %s", path);
+    } else {
+        ESP_LOGW(TAG, "state load failed %s", path);
+    }
+    return ok;
 }
 
 extern "C" const char *gba_core_title(void)

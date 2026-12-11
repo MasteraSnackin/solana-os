@@ -53,6 +53,7 @@
 #include "bsp.h"
 #include "core/os.h"
 #include "core/ui.h"
+#include "apps/emu_cover.h"
 #include "apps/emu_pad.h"
 #include "apps/emu_state.h"
 #include "apps/rom_browser.h"
@@ -103,6 +104,8 @@ static bool s_state_armed = true;
 static bool s_slot_armed = true;
 static int s_state_slot;
 static lv_obj_t *s_root, *s_msg, *s_hint, *s_path_lbl;
+static emu_cover_t s_cover;
+static int s_cover_sel = -1;
 static ui_list_t *s_list;
 static EXT_RAM_BSS_ATTR rom_browser_t s_browser;
 static char s_play_path[PATH_MAX_LEN];
@@ -130,9 +133,22 @@ static uint32_t joypad(void)
 
 static void toast_slot(void)
 {
-    char msg[24];
+    char msg[28];
     snprintf(msg, sizeof(msg), "Slot %d%s", s_state_slot,
              emu_state_exists(s_play_path, s_state_slot) ? "" : " (empty)");
+    os_toast(msg);
+}
+
+static void toast_state(bool save, bool ok)
+{
+    char msg[32];
+    if (save) {
+        snprintf(msg, sizeof(msg), ok ? "Saved slot %d" : "Save slot %d failed",
+                 s_state_slot);
+    } else {
+        snprintf(msg, sizeof(msg), ok ? "Loaded slot %d" : "Slot %d empty/fail",
+                 s_state_slot);
+    }
     os_toast(msg);
 }
 
@@ -165,9 +181,9 @@ static void chords(int64_t now)
             char path[PATH_MAX_LEN];
             emu_state_path(path, sizeof(path), s_play_path, s_state_slot);
             if (s_pad.save_chord) {
-                os_toast(nes_core_state_save(path) ? "State saved" : "State save failed");
+                toast_state(true, nes_core_state_save(path));
             } else {
-                os_toast(nes_core_state_load(path) ? "State loaded" : "No state / load failed");
+                toast_state(false, nes_core_state_load(path));
             }
             s_state_since = now;
             s_state_armed = false;
@@ -485,7 +501,6 @@ static void emu_task(void *arg)
     s_state_armed = true;
     s_slot_armed = true;
     s_state_slot = 0;
-    nes_core_state_set_slot(0);
     emu_pad_reset(&s_pad);
 
     int64_t next = esp_timer_get_time(), last_save = next, stat_t = next, last_touch = next;
@@ -574,6 +589,8 @@ static void picker_forget_ui(void)
 {
     s_list = NULL;
     s_hint = s_msg = s_path_lbl = NULL;
+    emu_cover_init(&s_cover);
+    s_cover_sel = -1;
 }
 
 static void clear_picker_ui(void)
@@ -593,6 +610,27 @@ static void clear_picker_ui(void)
     if (s_path_lbl) {
         lv_obj_delete(s_path_lbl);
         s_path_lbl = NULL;
+    }
+    emu_cover_clear(&s_cover);
+    s_cover_sel = -1;
+}
+
+static void refresh_cover(void)
+{
+    if (!s_list || !s_cover.img) {
+        return;
+    }
+    int i = ui_list_selected(s_list);
+    if (i == s_cover_sel) {
+        return;
+    }
+    s_cover_sel = i;
+    const char *rom = rom_browser_rom_path(&s_browser, i);
+    char cover[ROM_BROWSER_PATH_MAX];
+    if (rom && rom_browser_cover_path(rom, s_browser.nvs_ns, cover, sizeof(cover))) {
+        (void)emu_cover_show(&s_cover, cover);
+    } else {
+        emu_cover_hide(&s_cover);
     }
 }
 
@@ -630,11 +668,17 @@ static void show_picker(void)
     lv_obj_align(s_path_lbl, LV_ALIGN_TOP_LEFT, 6, 2);
 
     const int path_h = 18;
-    s_list = ui_list_create(s_root, path_h, OS_ROOT_H - UI_HINT_H - path_h, rom_row, NULL);
+    const int cover_w = 110;
+    const int list_w = OS_ROOT_W - cover_w - 8;
+    s_list = ui_list_create_at(s_root, 0, path_h, list_w, OS_ROOT_H - UI_HINT_H - path_h,
+                               rom_row, NULL);
     ui_list_set_count(s_list, s_browser.count);
     if (s_browser.focus >= 0) {
         ui_list_select(s_list, s_browser.focus);
     }
+    emu_cover_attach(&s_cover, s_root, list_w + 2, path_h + 2, cover_w, cover_w);
+    s_cover_sel = -1;
+    refresh_cover();
     s_hint = ui_hint(s_root,
                      rom_browser_at_root(&s_browser)
                          ? LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT play   CANCEL exit"
@@ -746,7 +790,11 @@ static bool key(os_key_t k, bool repeat)
         }
         return false;
     }
-    return ui_list_key(s_list, k, repeat);
+    bool used = ui_list_key(s_list, k, repeat);
+    if (used) {
+        refresh_cover();
+    }
+    return used;
 }
 
 const os_app_t app_nesemu = {

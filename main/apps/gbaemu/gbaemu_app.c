@@ -32,12 +32,13 @@
 //   LEFT+RIGHT            SELECT
 //   LEFT+RIGHT+UP / DOWN  L / R
 //   SELECT+START          exit to ROM list  (badge SELECT + UP+DOWN)
-//   SELECT+A              write battery .sav now  (GBA SELECT + A:
-//                         LEFT+RIGHT + badge SELECT)
+//   SELECT+A              save state to current slot (.ssN on SD)
+//   SELECT+B              load state from current slot
+//   START+LEFT / RIGHT    previous / next save-state slot (0–9)
 //   BOOT (HOME)           OS exit; save RAM is written
 //   console `key start|a|b|l|r [ms]` injects those GBA buttons (default 2000)
-// Battery SRAM/Flash/EEPROM is written to <rom>.sav next to the ROM (same
-// basename), on those chords, when the save buffer changes, and on quit.
+// Battery SRAM/Flash/EEPROM still auto-writes to <rom>.sav when dirty and on
+// quit. Save states are <rom>.ss0 … <rom>.ss9 next to the ROM.
 
 #include <dirent.h>
 #include <stdio.h>
@@ -58,7 +59,9 @@
 #include "bsp.h"
 #include "core/os.h"
 #include "core/ui.h"
+#include "apps/emu_cover.h"
 #include "apps/emu_pad.h"
+#include "apps/emu_state.h"
 #include "apps/rom_browser.h"
 #include "gbaemu_host.h"
 
@@ -97,9 +100,13 @@ static volatile int s_blit_shot = -1;
 static volatile bool s_blit_quit;
 static volatile unsigned s_fb_nonblack;
 static volatile bool s_have_picture;
-static int64_t s_exit_since, s_save_since;
-static bool s_save_armed = true;
+static int64_t s_exit_since, s_state_since;
+static bool s_state_armed = true;
+static bool s_slot_armed = true;
+static int s_state_slot;
 static lv_obj_t *s_root, *s_msg, *s_hint, *s_path_lbl;
+static emu_cover_t s_cover;
+static int s_cover_sel = -1;
 static ui_list_t *s_list;
 static EXT_RAM_BSS_ATTR rom_browser_t s_browser;
 static char s_play_path[PATH_MAX_LEN];
@@ -125,6 +132,27 @@ static uint32_t joypad(void)
     return held;
 }
 
+static void toast_slot(void)
+{
+    char msg[28];
+    snprintf(msg, sizeof(msg), "Slot %d%s", s_state_slot,
+             emu_state_exists(s_play_path, s_state_slot) ? "" : " (empty)");
+    os_toast(msg);
+}
+
+static void toast_state(bool save, bool ok)
+{
+    char msg[32];
+    if (save) {
+        snprintf(msg, sizeof(msg), ok ? "Saved slot %d" : "Save slot %d failed",
+                 s_state_slot);
+    } else {
+        snprintf(msg, sizeof(msg), ok ? "Loaded slot %d" : "Slot %d empty/fail",
+                 s_state_slot);
+    }
+    os_toast(msg);
+}
+
 static void chords(int64_t now)
 {
     if (s_pad.exit_chord) {
@@ -138,15 +166,32 @@ static void chords(int64_t now)
         s_exit_since = 0;
     }
 
-    if (s_pad.save_chord) {
-        if (s_save_armed && (!s_save_since || now - s_save_since >= CHORD_MS * 1000LL)) {
-            gba_core_save(s_sav_path, true);
-            s_save_since = now;
-            s_save_armed = false;
+    if (s_pad.slot_dec_chord || s_pad.slot_inc_chord) {
+        if (s_slot_armed) {
+            s_state_slot = emu_state_clamp_slot(
+                s_state_slot + (s_pad.slot_inc_chord ? 1 : -1));
+            toast_slot();
+            s_slot_armed = false;
         }
     } else {
-        s_save_armed = true;
-        s_save_since = 0;
+        s_slot_armed = true;
+    }
+
+    if (s_pad.save_chord || s_pad.load_chord) {
+        if (s_state_armed && (!s_state_since || now - s_state_since >= CHORD_MS * 1000LL)) {
+            char path[PATH_MAX_LEN];
+            emu_state_path(path, sizeof(path), s_play_path, s_state_slot);
+            if (s_pad.save_chord) {
+                toast_state(true, gba_core_state_save(path));
+            } else {
+                toast_state(false, gba_core_state_load(path));
+            }
+            s_state_since = now;
+            s_state_armed = false;
+        }
+    } else {
+        s_state_armed = true;
+        s_state_since = 0;
     }
 }
 
@@ -402,8 +447,10 @@ static void emu_task(void *arg)
         ESP_LOGW(TAG, "pack buffers unavailable; blit native 240x160 on the emu task");
     }
     ESP_LOGI(TAG, "running %s", gba_core_title()[0] ? gba_core_title() : path);
-    s_exit_since = s_save_since = 0;
-    s_save_armed = true;
+    s_exit_since = s_state_since = 0;
+    s_state_armed = true;
+    s_slot_armed = true;
+    s_state_slot = 0;
     emu_pad_reset(&s_pad);
 
     int64_t next = esp_timer_get_time(), last_save = next, stat_t = next, last_touch = next;
@@ -493,6 +540,8 @@ static void picker_forget_ui(void)
 {
     s_list = NULL;
     s_hint = s_msg = s_path_lbl = NULL;
+    emu_cover_init(&s_cover);
+    s_cover_sel = -1;
 }
 
 static void clear_picker_ui(void)
@@ -512,6 +561,27 @@ static void clear_picker_ui(void)
     if (s_path_lbl) {
         lv_obj_delete(s_path_lbl);
         s_path_lbl = NULL;
+    }
+    emu_cover_clear(&s_cover);
+    s_cover_sel = -1;
+}
+
+static void refresh_cover(void)
+{
+    if (!s_list || !s_cover.img) {
+        return;
+    }
+    int i = ui_list_selected(s_list);
+    if (i == s_cover_sel) {
+        return;
+    }
+    s_cover_sel = i;
+    const char *rom = rom_browser_rom_path(&s_browser, i);
+    char cover[ROM_BROWSER_PATH_MAX];
+    if (rom && rom_browser_cover_path(rom, s_browser.nvs_ns, cover, sizeof(cover))) {
+        (void)emu_cover_show(&s_cover, cover);
+    } else {
+        emu_cover_hide(&s_cover);
     }
 }
 
@@ -549,11 +619,17 @@ static void show_picker(void)
     lv_obj_align(s_path_lbl, LV_ALIGN_TOP_LEFT, 6, 2);
 
     const int path_h = 18;
-    s_list = ui_list_create(s_root, path_h, OS_ROOT_H - UI_HINT_H - path_h, rom_row, NULL);
+    const int cover_w = 110;
+    const int list_w = OS_ROOT_W - cover_w - 8;
+    s_list = ui_list_create_at(s_root, 0, path_h, list_w, OS_ROOT_H - UI_HINT_H - path_h,
+                               rom_row, NULL);
     ui_list_set_count(s_list, s_browser.count);
     if (s_browser.focus >= 0) {
         ui_list_select(s_list, s_browser.focus);
     }
+    emu_cover_attach(&s_cover, s_root, list_w + 2, path_h + 2, cover_w, cover_w);
+    s_cover_sel = -1;
+    refresh_cover();
     s_hint = ui_hint(s_root,
                      rom_browser_at_root(&s_browser)
                          ? LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT play   CANCEL exit"
@@ -599,7 +675,7 @@ static void start(const char *path)
         show_picker();
         return;
     }
-    os_toast("UP+DOWN or SELECT+CANCEL = Start");
+    os_toast("SELECT+A/B = state  START+LEFT/RIGHT = slot");
 #endif
 }
 
@@ -665,7 +741,11 @@ static bool key(os_key_t k, bool repeat)
         }
         return false;
     }
-    return ui_list_key(s_list, k, repeat);
+    bool used = ui_list_key(s_list, k, repeat);
+    if (used) {
+        refresh_cover();
+    }
+    return used;
 }
 
 const os_app_t app_gbaemu = {

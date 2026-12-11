@@ -52,6 +52,7 @@
 #include "core/os.h"
 #include "core/os_mem.h"
 #include "core/ui.h"
+#include "apps/emu_cover.h"
 #include "apps/emu_pad.h"
 #include "apps/emu_state.h"
 #include "apps/rom_browser.h"
@@ -113,6 +114,8 @@ static bool s_state_armed = true;
 static bool s_slot_armed = true;
 static int s_state_slot;
 static lv_obj_t *s_root, *s_msg, *s_hint, *s_path_lbl;
+static emu_cover_t s_cover;
+static int s_cover_sel = -1;
 static uint16_t *s_blit_fb[GB_BLIT_BUFS];
 static TaskHandle_t s_blit_task;
 static SemaphoreHandle_t s_blit_kick;
@@ -385,9 +388,22 @@ static uint8_t joypad(void)
 
 static void toast_slot(emu_t *e)
 {
-    char msg[24];
+    char msg[28];
     snprintf(msg, sizeof(msg), "Slot %d%s", s_state_slot,
              emu_state_exists(e->rom_path, s_state_slot) ? "" : " (empty)");
+    os_toast(msg);
+}
+
+static void toast_state(bool save, bool ok)
+{
+    char msg[32];
+    if (save) {
+        snprintf(msg, sizeof(msg), ok ? "Saved slot %d" : "Save slot %d failed",
+                 s_state_slot);
+    } else {
+        snprintf(msg, sizeof(msg), ok ? "Loaded slot %d" : "Slot %d empty/fail",
+                 s_state_slot);
+    }
     os_toast(msg);
 }
 
@@ -418,9 +434,9 @@ static void chords(emu_t *e, int64_t now)
     if (s_pad.save_chord || s_pad.load_chord) {
         if (s_state_armed && (!s_state_since || now - s_state_since >= CHORD_MS * 1000LL)) {
             if (s_pad.save_chord) {
-                os_toast(state_save(e, s_state_slot) ? "State saved" : "State save failed");
+                toast_state(true, state_save(e, s_state_slot));
             } else {
-                os_toast(state_load(e, s_state_slot) ? "State loaded" : "No state / load failed");
+                toast_state(false, state_load(e, s_state_slot));
             }
             s_state_since = now;
             s_state_armed = false;
@@ -766,6 +782,8 @@ static void picker_forget_ui(void)
 {
     s_list = NULL;
     s_hint = s_msg = s_path_lbl = NULL;
+    emu_cover_init(&s_cover);
+    s_cover_sel = -1;
 }
 
 static void clear_picker_ui(void)
@@ -785,6 +803,27 @@ static void clear_picker_ui(void)
     if (s_path_lbl) {
         lv_obj_delete(s_path_lbl);
         s_path_lbl = NULL;
+    }
+    emu_cover_clear(&s_cover);
+    s_cover_sel = -1;
+}
+
+static void refresh_cover(void)
+{
+    if (!s_list || !s_cover.img) {
+        return;
+    }
+    int i = ui_list_selected(s_list);
+    if (i == s_cover_sel) {
+        return;
+    }
+    s_cover_sel = i;
+    const char *rom = rom_browser_rom_path(&s_browser, i);
+    char cover[ROM_BROWSER_PATH_MAX];
+    if (rom && rom_browser_cover_path(rom, s_browser.nvs_ns, cover, sizeof(cover))) {
+        (void)emu_cover_show(&s_cover, cover);
+    } else {
+        emu_cover_hide(&s_cover);
     }
 }
 
@@ -822,11 +861,17 @@ static void show_picker(void)
     lv_obj_align(s_path_lbl, LV_ALIGN_TOP_LEFT, 6, 2);
 
     const int path_h = 18;
-    s_list = ui_list_create(s_root, path_h, OS_ROOT_H - UI_HINT_H - path_h, rom_row, NULL);
+    const int cover_w = 110;
+    const int list_w = OS_ROOT_W - cover_w - 8;
+    s_list = ui_list_create_at(s_root, 0, path_h, list_w, OS_ROOT_H - UI_HINT_H - path_h,
+                               rom_row, NULL);
     ui_list_set_count(s_list, s_browser.count);
     if (s_browser.focus >= 0) {
         ui_list_select(s_list, s_browser.focus);
     }
+    emu_cover_attach(&s_cover, s_root, list_w + 2, path_h + 2, cover_w, cover_w);
+    s_cover_sel = -1;
+    refresh_cover();
     s_hint = ui_hint(s_root,
                      rom_browser_at_root(&s_browser)
                          ? LV_SYMBOL_UP LV_SYMBOL_DOWN " choose   SELECT play   CANCEL exit"
@@ -965,7 +1010,11 @@ static bool key(os_key_t k, bool repeat)
         }
         return false;
     }
-    return ui_list_key(s_list, k, repeat);
+    bool used = ui_list_key(s_list, k, repeat);
+    if (used) {
+        refresh_cover();
+    }
+    return used;
 }
 
 const os_app_t app_gbemu = {

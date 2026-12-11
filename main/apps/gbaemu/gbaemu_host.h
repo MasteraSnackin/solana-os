@@ -44,6 +44,18 @@ static inline bool gba_core_save_dirty(void)
     return false;
 }
 
+static inline bool gba_core_state_save(const char *path)
+{
+    (void)path;
+    return false;
+}
+
+static inline bool gba_core_state_load(const char *path)
+{
+    (void)path;
+    return false;
+}
+
 static inline const char *gba_core_title(void)
 {
     return "";
@@ -73,6 +85,8 @@ void gba_core_halt(void);
 int gba_core_frame(uint32_t joy, const uint16_t **fb);
 void gba_core_save(const char *sav_path, bool force);
 bool gba_core_save_dirty(void);
+bool gba_core_state_save(const char *path);
+bool gba_core_state_load(const char *path);
 const char *gba_core_title(void);
 uint32_t gba_core_rom_misses(void);
 int gba_core_frameskip(void);

@@ -3,17 +3,22 @@
 #include "rom_browser.h"
 
 #include <dirent.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
 
+#include "bsp.h"
 #include "esp_log.h"
 #include "nvs.h"
 
+#include "apps/emu_state.h"
 #include "core/ui.h"
 
 static const char *TAG = "rombrowse";
+
+#define ROMART_DIR  BSP_SD_MOUNT "/romart"
 
 // Trailing dump tags / regions that sd_put leaves after stripping "()"/",".
 static const char *const s_tags[] = {
@@ -49,6 +54,98 @@ static bool file_exists(const char *path)
     return path && path[0] && stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+static void stem_png(char *out, size_t n, const char *rom_or_name)
+{
+    strlcpy(out, basename_of(rom_or_name), n);
+    char *dot = strrchr(out, '.');
+    if (dot) {
+        strlcpy(dot, ".png", n - (size_t)(dot - out));
+    } else {
+        strlcat(out, ".png", n);
+    }
+}
+
+static const char *sys_folder(const char *nvs_ns)
+{
+    if (!nvs_ns || !nvs_ns[0]) {
+        return "misc";
+    }
+    if (!strcmp(nvs_ns, "gbemu")) {
+        return "gb";
+    }
+    if (!strcmp(nvs_ns, "gbaemu")) {
+        return "gba";
+    }
+    if (!strcmp(nvs_ns, "nesemu")) {
+        return "nes";
+    }
+    if (!strcmp(nvs_ns, "snesemu")) {
+        return "snes";
+    }
+    return nvs_ns;
+}
+
+bool rom_browser_cover_path(const char *rom_path, const char *nvs_ns,
+                            char *out, size_t n)
+{
+    if (!out || n == 0) {
+        return false;
+    }
+    out[0] = 0;
+    if (!rom_path || !rom_path[0]) {
+        return false;
+    }
+
+    char try_path[ROM_BROWSER_PATH_MAX];
+    char png_name[ROM_BROWSER_NAME_MAX];
+    stem_png(png_name, sizeof(png_name), rom_path);
+
+    /* 1) Same basename next to the ROM. */
+    strlcpy(try_path, rom_path, sizeof(try_path));
+    char *slash = strrchr(try_path, '/');
+    char *dot = strrchr(slash ? slash + 1 : try_path, '.');
+    if (dot) {
+        strlcpy(dot, ".png", sizeof(try_path) - (size_t)(dot - try_path));
+    } else {
+        strlcat(try_path, ".png", sizeof(try_path));
+    }
+    if (file_exists(try_path)) {
+        strlcpy(out, try_path, n);
+        return true;
+    }
+
+    /* 2) /sdcard/romart/<basename>.png */
+    if (path_join(try_path, sizeof(try_path), ROMART_DIR, png_name) &&
+            file_exists(try_path)) {
+        strlcpy(out, try_path, n);
+        return true;
+    }
+
+    /* 3) /sdcard/romart/<sys>/<basename>.png */
+    char sysdir[ROM_BROWSER_PATH_MAX];
+    if (path_join(sysdir, sizeof(sysdir), ROMART_DIR, sys_folder(nvs_ns)) &&
+            path_join(try_path, sizeof(try_path), sysdir, png_name) &&
+            file_exists(try_path)) {
+        strlcpy(out, try_path, n);
+        return true;
+    }
+    return false;
+}
+
+int rom_browser_state_count(const char *rom_path)
+{
+    if (!rom_path || !rom_path[0]) {
+        return 0;
+    }
+    int n = 0;
+    for (int i = 0; i < EMU_STATE_SLOTS; i++) {
+        if (emu_state_exists(rom_path, i)) {
+            n++;
+        }
+    }
+    return n;
+}
+
 static bool is_tag(const char *tok)
 {
     for (int i = 0; s_tags[i]; i++) {
@@ -56,7 +153,6 @@ static bool is_tag(const char *tok)
             return true;
         }
     }
-    // RevN / v1.1 style leftovers already handled; bare "v1" kept.
     return false;
 }
 
@@ -78,7 +174,6 @@ void rom_browser_title(const char *filename_or_path, char *out, size_t n)
         *dot = 0;
     }
 
-    // "II_-_The" → "II - The"
     for (char *p = buf; *p; ) {
         if (p[0] == '_' && p[1] == '-' && p[2] == '_') {
             p[0] = ' ';
@@ -95,7 +190,6 @@ void rom_browser_title(const char *filename_or_path, char *out, size_t n)
         }
     }
 
-    // Collapse spaces and trim.
     char clean[ROM_BROWSER_NAME_MAX];
     size_t j = 0;
     bool space = true;
@@ -115,7 +209,6 @@ void rom_browser_title(const char *filename_or_path, char *out, size_t n)
     }
     clean[j] = 0;
 
-    // Strip trailing region / language tags repeatedly.
     for (;;) {
         char *sp = strrchr(clean, ' ');
         char *tok = sp ? sp + 1 : clean;
@@ -128,14 +221,12 @@ void rom_browser_title(const char *filename_or_path, char *out, size_t n)
             clean[0] = 0;
             break;
         }
-        // Trim trailing space left behind.
         size_t L = strlen(clean);
         while (L > 0 && clean[L - 1] == ' ') {
             clean[--L] = 0;
         }
     }
 
-    // Drop a dangling "." after tag strip ("Bros." stays; lone "." gone).
     size_t L = strlen(clean);
     while (L > 0 && clean[L - 1] == ' ') {
         clean[--L] = 0;
@@ -151,6 +242,8 @@ void rom_browser_title(const char *filename_or_path, char *out, size_t n)
 static void load_last(rom_browser_t *b)
 {
     b->last[0] = 0;
+    b->recent_count = 0;
+    memset(b->recent, 0, sizeof(b->recent));
     if (!b->nvs_ns[0]) {
         return;
     }
@@ -162,6 +255,46 @@ static void load_last(rom_browser_t *b)
     if (nvs_get_str(h, "last", b->last, &len) != ESP_OK) {
         b->last[0] = 0;
     }
+    for (int i = 0; i < ROM_BROWSER_RECENT_MAX; i++) {
+        char key[8];
+        snprintf(key, sizeof(key), "rec%d", i);
+        len = sizeof(b->recent[i]);
+        if (nvs_get_str(h, key, b->recent[i], &len) != ESP_OK || !b->recent[i][0]) {
+            b->recent[i][0] = 0;
+            break;
+        }
+        b->recent_count++;
+    }
+    /* Seed recent from last when the list is empty (upgrade path). */
+    if (b->recent_count == 0 && b->last[0]) {
+        strlcpy(b->recent[0], b->last, sizeof(b->recent[0]));
+        b->recent_count = 1;
+    }
+    nvs_close(h);
+}
+
+static void save_recent(rom_browser_t *b)
+{
+    if (!b || !b->nvs_ns[0]) {
+        return;
+    }
+    nvs_handle_t h;
+    if (nvs_open(b->nvs_ns, NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    if (b->last[0]) {
+        (void)nvs_set_str(h, "last", b->last);
+    }
+    for (int i = 0; i < ROM_BROWSER_RECENT_MAX; i++) {
+        char key[8];
+        snprintf(key, sizeof(key), "rec%d", i);
+        if (i < b->recent_count && b->recent[i][0]) {
+            (void)nvs_set_str(h, key, b->recent[i]);
+        } else {
+            (void)nvs_erase_key(h, key);
+        }
+    }
+    nvs_commit(h);
     nvs_close(h);
 }
 
@@ -171,17 +304,23 @@ void rom_browser_remember(rom_browser_t *b, const char *path)
         return;
     }
     strlcpy(b->last, path, sizeof(b->last));
-    if (!b->nvs_ns[0]) {
-        return;
+
+    /* Push to front of recent, dedupe. */
+    char tmp[ROM_BROWSER_RECENT_MAX][ROM_BROWSER_PATH_MAX];
+    int n = 0;
+    strlcpy(tmp[n++], path, sizeof(tmp[0]));
+    for (int i = 0; i < b->recent_count && n < ROM_BROWSER_RECENT_MAX; i++) {
+        if (!strcmp(b->recent[i], path)) {
+            continue;
+        }
+        strlcpy(tmp[n++], b->recent[i], sizeof(tmp[0]));
     }
-    nvs_handle_t h;
-    if (nvs_open(b->nvs_ns, NVS_READWRITE, &h) != ESP_OK) {
-        return;
+    memset(b->recent, 0, sizeof(b->recent));
+    for (int i = 0; i < n; i++) {
+        strlcpy(b->recent[i], tmp[i], sizeof(b->recent[i]));
     }
-    if (nvs_set_str(h, "last", b->last) == ESP_OK) {
-        nvs_commit(h);
-    }
-    nvs_close(h);
+    b->recent_count = n;
+    save_recent(b);
 }
 
 void rom_browser_init(rom_browser_t *b, const char *root, const char *nvs_ns,
@@ -284,6 +423,9 @@ static int cmp_ent(const void *a, const void *b)
     if (ea->is_last != eb->is_last) {
         return ea->is_last ? -1 : 1;
     }
+    if (ea->is_recent != eb->is_recent) {
+        return ea->is_recent ? -1 : 1;
+    }
     if (ea->is_up != eb->is_up) {
         return ea->is_up ? -1 : 1;
     }
@@ -293,19 +435,21 @@ static int cmp_ent(const void *a, const void *b)
     return strcasecmp(ea->name, eb->name);
 }
 
-static bool parent_of_last_is_cwd(const rom_browser_t *b)
+static bool already_listed(const rom_browser_t *b, const char *path)
 {
-    if (!b->last[0]) {
-        return false;
+    for (int i = 0; i < b->count; i++) {
+        if (!b->ents[i].is_dir && !strcmp(b->ents[i].path, path)) {
+            return true;
+        }
     }
-    const char *base = basename_of(b->last);
-    size_t parent_len = (size_t)(base - b->last);
-    if (parent_len == 0) {
-        return false;
-    }
-    // parent path without trailing slash
-    parent_len--;
-    return parent_len == strlen(b->cwd) && !strncmp(b->last, b->cwd, parent_len);
+    return false;
+}
+
+static void decorate_rom(rom_browser_t *b, rom_browser_ent_t *e)
+{
+    char cover[ROM_BROWSER_PATH_MAX];
+    e->has_cover = rom_browser_cover_path(e->path, b->nvs_ns, cover, sizeof(cover));
+    e->ss_count = rom_browser_state_count(e->path);
 }
 
 void rom_browser_scan(rom_browser_t *b)
@@ -314,21 +458,31 @@ void rom_browser_scan(rom_browser_t *b)
     b->focus = -1;
     memset(b->ents, 0, sizeof(b->ents));
 
-    bool last_ok = b->last[0] && b->match && b->match(basename_of(b->last)) &&
-                   file_exists(b->last);
-    bool last_here = last_ok && parent_of_last_is_cwd(b);
+    bool at_root = rom_browser_at_root(b);
 
-    // Pinned last-played when at root and the file lives elsewhere.
-    if (last_ok && !last_here && rom_browser_at_root(b) &&
-        b->count < ROM_BROWSER_MAX_ENTS) {
-        rom_browser_ent_t *e = &b->ents[b->count++];
-        strlcpy(e->name, basename_of(b->last), sizeof(e->name));
-        strlcpy(e->path, b->last, sizeof(e->path));
-        e->is_last = true;
-        b->focus = 0;
+    /* Pin recent games at root (Retro-Go recent tab, in-list). */
+    if (at_root) {
+        for (int r = 0; r < b->recent_count && b->count < ROM_BROWSER_MAX_ENTS; r++) {
+            const char *rp = b->recent[r];
+            if (!rp[0] || !b->match || !b->match(basename_of(rp)) || !file_exists(rp)) {
+                continue;
+            }
+            if (already_listed(b, rp)) {
+                continue;
+            }
+            rom_browser_ent_t *e = &b->ents[b->count++];
+            strlcpy(e->name, basename_of(rp), sizeof(e->name));
+            strlcpy(e->path, rp, sizeof(e->path));
+            e->is_last = (r == 0);
+            e->is_recent = (r > 0);
+            decorate_rom(b, e);
+            if (r == 0) {
+                b->focus = 0;
+            }
+        }
     }
 
-    if (!rom_browser_at_root(b) && b->count < ROM_BROWSER_MAX_ENTS) {
+    if (!at_root && b->count < ROM_BROWSER_MAX_ENTS) {
         rom_browser_ent_t *e = &b->ents[b->count++];
         strlcpy(e->name, "..", sizeof(e->name));
         strlcpy(e->path, b->cwd, sizeof(e->path));
@@ -370,12 +524,18 @@ void rom_browser_scan(rom_browser_t *b)
         if (!S_ISREG(st.st_mode) || !b->match || !b->match(de->d_name)) {
             continue;
         }
+        if (already_listed(b, full)) {
+            /* Mark last/recent if this file was pinned from another folder path
+             * that somehow equals cwd listing — keep the pin. */
+            continue;
+        }
         rom_browser_ent_t *e = &b->ents[b->count++];
         strlcpy(e->name, de->d_name, sizeof(e->name));
         strlcpy(e->path, full, sizeof(e->path));
-        if (last_here && !strcmp(full, b->last)) {
+        if (b->last[0] && !strcmp(full, b->last)) {
             e->is_last = true;
         }
+        decorate_rom(b, e);
     }
     closedir(d);
 
@@ -383,8 +543,7 @@ void rom_browser_scan(rom_browser_t *b)
         qsort(b->ents, (size_t)b->count, sizeof(b->ents[0]), cmp_ent);
     }
 
-    // Focus last-played after sort.
-    if (last_ok) {
+    if (b->last[0]) {
         for (int i = 0; i < b->count; i++) {
             if (b->ents[i].is_last ||
                 (!b->ents[i].is_dir && !strcmp(b->ents[i].path, b->last))) {
@@ -395,8 +554,8 @@ void rom_browser_scan(rom_browser_t *b)
         }
     }
 
-    ESP_LOGI(TAG, "scan %s (%d entries, last=%s)", b->cwd, b->count,
-             b->last[0] ? basename_of(b->last) : "-");
+    ESP_LOGI(TAG, "scan %s (%d entries, recent=%d last=%s)", b->cwd, b->count,
+             b->recent_count, b->last[0] ? basename_of(b->last) : "-");
 }
 
 void rom_browser_fill_row(const rom_browser_t *b, int i, ui_row_t *row)
@@ -427,9 +586,36 @@ void rom_browser_fill_row(const rom_browser_t *b, int i, ui_row_t *row)
     rom_browser_title(e->name, row->title, sizeof(row->title));
     if (e->is_last) {
         strlcpy(row->sub, "Last played", sizeof(row->sub));
-        strlcpy(row->right, "last", sizeof(row->right));
-        row->right_color = COL_GREEN;
+    } else if (e->is_recent) {
+        strlcpy(row->sub, "Recent", sizeof(row->sub));
     } else {
         strlcpy(row->sub, e->name, sizeof(row->sub));
+    }
+
+    /* right[] is 20 chars — keep badges tiny: "art", "3ss", "art 3ss". */
+    if (e->has_cover && e->ss_count > 0) {
+        int n = e->ss_count > 9 ? 9 : e->ss_count;
+        row->right[0] = 'a';
+        row->right[1] = 'r';
+        row->right[2] = 't';
+        row->right[3] = ' ';
+        row->right[4] = (char)('0' + n);
+        row->right[5] = 's';
+        row->right[6] = 's';
+        row->right[7] = 0;
+        row->right_color = COL_GREEN;
+    } else if (e->has_cover) {
+        strlcpy(row->right, "art", sizeof(row->right));
+        row->right_color = COL_GREEN;
+    } else if (e->ss_count > 0) {
+        int n = e->ss_count > 9 ? 9 : e->ss_count;
+        row->right[0] = (char)('0' + n);
+        row->right[1] = 's';
+        row->right[2] = 's';
+        row->right[3] = 0;
+        row->right_color = COL_DIM;
+    }
+    if (e->is_last) {
+        row->right_color = COL_GREEN;
     }
 }
