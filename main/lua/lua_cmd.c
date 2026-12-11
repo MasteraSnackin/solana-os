@@ -590,6 +590,137 @@ static int cmd_sdrecv(int argc, char **argv)
     return 0;
 }
 
+// Join numbered parts on the card: sdjoin <dest> <dir>
+// Reads <dir>/0000.bin, 0001.bin, … in order into <dest>. Used for large
+// ebooks that exceed reliable single sdrecv size (~400 KB on busy SPI).
+static int cmp_bin_name(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static int cmd_sdjoin(int argc, char **argv)
+{
+    if (argc != 3 || !sd_rel_ok(argv[1]) || !sd_rel_ok(argv[2])) {
+        printf("usage: sdjoin <dest on card> <parts dir on card>\n");
+        return 1;
+    }
+    bsp_sd_info_t in;
+    bsp_sd_get_info(&in);
+    if (in.state != BSP_SD_MOUNTED) {
+        printf("sdjoin: no microSD card\n");
+        return 1;
+    }
+    char dir[160], dest[160], part[176];
+    snprintf(dir, sizeof(dir), BSP_SD_MOUNT "/%s", argv[2]);
+    snprintf(dest, sizeof(dest), BSP_SD_MOUNT "/%s", argv[1]);
+    snprintf(part, sizeof(part), "%s.join", dest);
+
+    DIR *d = opendir(dir);
+    if (!d) {
+        printf("sdjoin: can't open %s\n", argv[2]);
+        return 1;
+    }
+    char **names = NULL;
+    int n = 0, cap = 0;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        size_t L = strlen(de->d_name);
+        if (L < 5 || strcasecmp(de->d_name + L - 4, ".bin") != 0) {
+            continue;
+        }
+        bool digits = true;
+        for (size_t i = 0; i + 4 < L; i++) {
+            if (de->d_name[i] < '0' || de->d_name[i] > '9') {
+                digits = false;
+                break;
+            }
+        }
+        if (!digits) {
+            continue;
+        }
+        if (n >= cap) {
+            int ncap = cap ? cap * 2 : 32;
+            char **nn = realloc(names, (size_t)ncap * sizeof(char *));
+            if (!nn) {
+                break;
+            }
+            names = nn;
+            cap = ncap;
+        }
+        names[n] = strdup(de->d_name);
+        if (!names[n]) {
+            break;
+        }
+        n++;
+    }
+    closedir(d);
+    if (n <= 0) {
+        free(names);
+        printf("sdjoin: no .bin parts in %s\n", argv[2]);
+        return 1;
+    }
+    qsort(names, (size_t)n, sizeof(char *), cmp_bin_name);
+
+    for (char *s = dest + strlen(BSP_SD_MOUNT) + 1; (s = strchr(s, '/')); s++) {
+        *s = 0;
+        mkdir(dest, 0775);
+        *s = '/';
+    }
+    FILE *out = fopen(part, "wb");
+    if (!out) {
+        for (int i = 0; i < n; i++) {
+            free(names[i]);
+        }
+        free(names);
+        printf("sdjoin: can't write temp\n");
+        return 1;
+    }
+    uint8_t buf[4096];
+    long total = 0;
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+        char src[200];
+        snprintf(src, sizeof(src), "%s/%s", dir, names[i]);
+        FILE *in_f = fopen(src, "rb");
+        if (!in_f) {
+            ok = false;
+            break;
+        }
+        size_t got;
+        while ((got = fread(buf, 1, sizeof(buf), in_f)) > 0) {
+            if (fwrite(buf, 1, got, out) != got) {
+                ok = false;
+                break;
+            }
+            total += (long)got;
+        }
+        fclose(in_f);
+        if ((i & 7) == 0) {
+            vTaskDelay(1);
+        }
+    }
+    if (fclose(out) != 0) {
+        ok = false;
+    }
+    for (int i = 0; i < n; i++) {
+        free(names[i]);
+    }
+    free(names);
+    if (!ok) {
+        unlink(part);
+        printf("sdjoin: write failed after %ld bytes\n", total);
+        return 1;
+    }
+    unlink(dest);
+    if (rename(part, dest) != 0) {
+        unlink(part);
+        printf("sdjoin: can't finalize %s\n", argv[1]);
+        return 1;
+    }
+    printf("sdjoin: ok %s (%d parts, %ld bytes)\n", argv[1], n, total);
+    return 0;
+}
+
 // ---------------------------------------------------------------------------
 // sums: one command at a time on the console, so the paths can be static.
 
@@ -874,4 +1005,5 @@ void lh_cmd_register(void)
     os_cmd_register("lua", "lua [list|run|rm <id> [file]|mem|sums|install <id>|put <id> <file> ...|recv <id> <file> <bytes> <sha256>|aot <id>|aotkey]",
                     cmd_lua);
     os_cmd_register("sdrecv", "sdrecv <path> <bytes> <sha256> - copy a file onto the card (tools/sd_put.py)", cmd_sdrecv);
+    os_cmd_register("sdjoin", "sdjoin <dest> <parts-dir> - concatenate 0000.bin… into dest", cmd_sdjoin);
 }
