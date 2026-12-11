@@ -46,13 +46,13 @@ if b"ESP-ROM" in head or b"rst:" in head:
     end = time.time() + 20
     while time.time() < end and b"console ready" not in head:
         head += s.read(4096)
-    time.sleep(2.5)     # SD idle after CH340 reset; 16 MB puts are expensive to retry
+    time.sleep(8.0)     # SD idle after CH340 reset; large ebook puts need more settle
 s.reset_input_buffer()
 
 s.write(f"sdrecv {a.dest} {len(data)} {sha}\r\n".encode())
 sent, t0 = 0, time.time()
 while True:
-    line = read_line(60)
+    line = read_line(120)
     if line is None:
         sys.exit("no answer from the badge (is the port right, is Solana OS running?)")
     m = re.match(r"recv: (ready|more) (\d+)", line)

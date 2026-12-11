@@ -51,7 +51,7 @@
 
 #define LIST_MAX        40
 #define RECV_BLOCK      2048            // base64 characters per block, a multiple of 4
-#define RECV_WAIT_MS    5000
+#define RECV_WAIT_MS    20000           // SD+SPI can stall mid-put on large files
 
 static const char *refusal(const char *id)
 {
@@ -473,7 +473,7 @@ static int cmd_recv(const char *id, const char *file, const char *bytes, const c
 // ---------------------------------------------------------------------------
 // sdrecv: any file onto the card, without a card reader.
 
-#define SD_RECV_MAX     (16L << 20)
+#define SD_RECV_MAX     (80L << 20)     // allow large ebooks (e.g. ~63 MB PDF)
 
 // Relative, no "..", only characters every tool and FAT agree on.
 static bool sd_rel_ok(const char *rel)
