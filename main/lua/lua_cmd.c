@@ -721,6 +721,32 @@ static int cmd_sdjoin(int argc, char **argv)
     return 0;
 }
 
+static int cmd_sdrm(int argc, char **argv)
+{
+    if (argc != 2 || !sd_rel_ok(argv[1])) {
+        printf("usage: sdrm <path on the card>\n");
+        return 1;
+    }
+    bsp_sd_info_t in;
+    bsp_sd_get_info(&in);
+    if (in.state != BSP_SD_MOUNTED) {
+        printf("sdrm: no microSD card\n");
+        return 1;
+    }
+    char path[160];
+    snprintf(path, sizeof(path), BSP_SD_MOUNT "/%s", argv[1]);
+    if (unlink(path) == 0) {
+        printf("sdrm: ok %s\n", argv[1]);
+        return 0;
+    }
+    if (rmdir(path) == 0) {
+        printf("sdrm: ok dir %s\n", argv[1]);
+        return 0;
+    }
+    printf("sdrm: failed %s\n", argv[1]);
+    return 1;
+}
+
 // ---------------------------------------------------------------------------
 // sums: one command at a time on the console, so the paths can be static.
 
@@ -1006,4 +1032,5 @@ void lh_cmd_register(void)
                     cmd_lua);
     os_cmd_register("sdrecv", "sdrecv <path> <bytes> <sha256> - copy a file onto the card (tools/sd_put.py)", cmd_sdrecv);
     os_cmd_register("sdjoin", "sdjoin <dest> <parts-dir> - concatenate 0000.bin… into dest", cmd_sdjoin);
+    os_cmd_register("sdrm", "sdrm <path on card> - delete a file (or empty dir)", cmd_sdrm);
 }
