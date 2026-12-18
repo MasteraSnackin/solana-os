@@ -735,7 +735,10 @@ static void enter(lv_obj_t *root)
     s_done = NULL;
     s_quit = false;
     s_back_to_list = false;
-    s_path_lbl = NULL;
+    /* Prior leave destroys LVGL widgets but used to leave s_msg/s_list/etc.
+     * dangling; clear_picker_ui would then lv_obj_delete freed RAM (often
+     * after GBA churn) → Load access fault on re-open. */
+    picker_forget_ui();
     rom_browser_init(&s_browser, ROMS_DIR, "nesemu", is_rom);
     show_picker();
 }
@@ -757,6 +760,8 @@ static void leave(void)
     nes_core_halt();
     os_background_unpause();
     play_video(false);
+    /* Root is about to be destroyed — drop pointers, do not lv_obj_delete. */
+    picker_forget_ui();
     s_root = NULL;
 }
 

@@ -148,7 +148,6 @@ bool nes_core_boot(const char *rom_path, const char *sav_path)
         nes_core_halt();
         return false;
     }
-    nes_setvidbuf(s_vid);
     s_nes->blit_func = NULL;
 
     int ret = nes_loadfile(rom_path);
@@ -157,6 +156,10 @@ bool nes_core_boot(const char *rom_path, const char *sav_path)
         nes_core_halt();
         return false;
     }
+    /* nes_insertcart → nes_reset() clears vidbuf. Restore after load or
+     * nes_emulate() forces draw=false and the PPU never writes — solid
+     * palette[0] grey that looks like the ROM never loaded. */
+    nes_setvidbuf(s_vid);
 
     if (s_sav_path[0]) {
         rom_loadsram(s_sav_path);
