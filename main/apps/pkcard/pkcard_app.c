@@ -10,6 +10,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -49,7 +50,8 @@ static int s_mode;
 static int32_t s_cur = -1;
 static pkcard_hist_t s_hist;
 static uint64_t s_rng;
-static char s_paths[FALLBACK_MAX][PATH_MAX_LEN];
+/* Keep-all tip is DRAM-tight: path table (~10 KiB) must not sit in internal BSS. */
+static EXT_RAM_BSS_ATTR char s_paths[FALLBACK_MAX][PATH_MAX_LEN];
 static int s_path_n;
 static char s_msg[64];
 
