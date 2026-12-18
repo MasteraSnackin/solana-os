@@ -79,17 +79,17 @@ def test_convert_rgb565_and_index():
 
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
-        # Run convert from a temp copy so PUT_IMAGES_HERE is isolated
         tool = work / "tool"
         tool.mkdir()
         shutil.copy(CONVERT, tool / "convert.py")
         img_dir = tool / "PUT_IMAGES_HERE"
         img_dir.mkdir()
-        # Two solid colour cards
+        # Portrait (tall) + already-landscape
         Image.new("RGB", (200, 300), (255, 0, 0)).save(img_dir / "a.png")
         Image.new("RGB", (400, 200), (0, 128, 255)).save(img_dir / "b.png")
         out = run([sys.executable, str(tool / "convert.py")], cwd=tool)
         print(out.stdout, end="")
+        assert "landscape" in out.stdout
         sd = tool / "COPY_THESE_TO_SD_CARD" / "pkcard"
         index = (sd / "index.bin").read_bytes()
         slot, count, total = parse_pkix(index)
@@ -99,7 +99,38 @@ def test_convert_rgb565_and_index():
             frame = sd / "c" / f"{i >> 8:02x}" / f"{i & 255:02x}.rgb565"
             assert frame.is_file(), frame
             assert frame.stat().st_size == FRAME_BYTES
+        # Preview must be exactly 320×240
+        prev = sorted((tool / "previews").glob("*.png"))
+        assert len(prev) == 2
+        for p in prev:
+            assert Image.open(p).size == (320, 240), p
         print("  convert_rgb565_and_index OK")
+
+
+def test_convert_portrait_rotates_to_landscape():
+    """Top strip of a portrait card should land on the left after 90° CCW + fill."""
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        tool = work / "tool"
+        tool.mkdir()
+        shutil.copy(CONVERT, tool / "convert.py")
+        img_dir = tool / "PUT_IMAGES_HERE"
+        img_dir.mkdir()
+        im = Image.new("RGB", (100, 200), (0, 0, 255))  # blue body
+        for y in range(100):  # top half red → left half after 90° CCW
+            for x in range(100):
+                im.putpixel((x, y), (255, 0, 0))
+        im.save(img_dir / "portrait.png")
+        run([sys.executable, str(tool / "convert.py")], cwd=tool)
+        out = Image.open(next((tool / "previews").glob("*.png")))
+        assert out.size == (320, 240)
+        # Left column should be predominantly red (card top after CCW rotate + fill)
+        left = [out.getpixel((2, y)) for y in range(0, 240, 8)]
+        redish = sum(1 for r, g, b in left if r > 200 and b < 80)
+        assert redish >= len(left) // 2, f"left edge not card-top red: {left[:5]}"
+        print("  convert_portrait_rotates_to_landscape OK")
 
 
 def test_sample_rgb565_size():
@@ -173,6 +204,7 @@ def main():
     print("=== test_pkcard host suite ===")
     test_card_picker_c()
     test_convert_rgb565_and_index()
+    test_convert_portrait_rotates_to_landscape()
     test_sample_rgb565_size()
     test_png_fallback_suffixes_and_decode()
     print("=== test_pkcard: ALL PASSED ===")

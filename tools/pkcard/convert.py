@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Turn card pictures into RGB565 frames for the BP26 Solana OS pkcard app.
 
-    python convert.py            # contain each picture on a black 320x240 panel
-    python convert.py --crop     # fill the panel (trims edges)
+Badge panel is landscape 320×240. Default: rotate portrait art to landscape,
+then crop-fill so the card is full-bleed on the LCD.
 
-Writes COPY_THESE_TO_SD_CARD/pkcard/ (copy the pkcard/ folder onto the microSD
-root as /pkcard/) and previews/.
+    python convert.py              # landscape full-bleed (default)
+    python convert.py --contain    # letterbox after rotate (no crop)
+    python convert.py --upright    # keep portrait upright, letterbox on 320×240
 
-Panel: 320 wide x 240 tall, RGB565 little-endian, 153,600 bytes per card.
-Layout matches the kit's PKIX index + c/HH/LL slots, but colour LCD frames
-instead of 6-colour e-paper bins.
+Writes COPY_THESE_TO_SD_CARD/pkcard/ (copy pkcard/ onto the microSD root) and
+previews/.
+
+Panel: 320 wide × 240 tall, RGB565 little-endian, 153,600 bytes per card.
 """
 from __future__ import annotations
 
@@ -25,9 +27,19 @@ FRAME_BYTES = W * H * 2
 HERE = Path(__file__).resolve().parent
 
 
-def fit(img: Image.Image, crop: bool) -> Image.Image:
+def to_landscape(img: Image.Image) -> Image.Image:
+    """Portrait (taller than wide) → rotate 90° CCW so the long edge is horizontal."""
     img = img.convert("RGB")
-    # Portrait cards on a landscape panel: keep upright, letterbox left/right.
+    if img.height > img.width:
+        img = img.rotate(90, expand=True)  # CCW; card top ends up on the left
+    return img
+
+
+def fit(img: Image.Image, *, contain: bool, upright: bool) -> Image.Image:
+    img = img.convert("RGB")
+    if not upright:
+        img = to_landscape(img)
+    crop = not contain
     s = (max if crop else min)(W / img.width, H / img.height)
     r = img.resize((round(img.width * s), round(img.height * s)), Image.LANCZOS)
     if crop:
@@ -53,7 +65,7 @@ def to_rgb565(img: Image.Image) -> bytes:
 
 
 def write_index(path: Path, count: int) -> None:
-    cum = struct.pack(f"<{count}I", *range(1, count + 1))  # equal weights
+    cum = struct.pack(f"<{count}I", *range(1, count + 1))
     path.write_bytes(
         struct.pack("<4sHIIII", b"PKIX", 2, FRAME_BYTES, count, count, zlib.crc32(cum) & 0xFFFFFFFF)
         + cum
@@ -61,7 +73,10 @@ def write_index(path: Path, count: int) -> None:
 
 
 def main() -> None:
-    crop = "--crop" in sys.argv[1:]
+    argv = sys.argv[1:]
+    contain = "--contain" in argv
+    upright = "--upright" in argv
+    # --crop kept as alias for default full-bleed (no-op now that fill is default)
     src = HERE / "PUT_IMAGES_HERE"
     src.mkdir(exist_ok=True)
     files = sorted(
@@ -85,24 +100,26 @@ def main() -> None:
     n = 0
     for f in files:
         try:
-            img = fit(Image.open(f), crop)
+            img = fit(Image.open(f), contain=contain, upright=upright)
         except Exception as e:
             print(f"skipped {f.name}: {e}")
             continue
         frame = to_rgb565(img)
         assert len(frame) == FRAME_BYTES
+        assert img.size == (W, H)
         slot = sd / "c" / f"{n >> 8:02x}"
         slot.mkdir(parents=True, exist_ok=True)
         (slot / f"{n & 255:02x}.rgb565").write_bytes(frame)
         img.save(pv / f"{n:03d}_{f.stem}.png")
-        print(f"card {n}: {f.name}")
+        print(f"card {n}: {f.name} -> {W}x{H} landscape")
         n += 1
 
     if not n:
         sys.exit("No picture could be converted.")
     write_index(sd / "index.bin", n)
+    mode = "upright letterbox" if upright else ("landscape letterbox" if contain else "landscape full-bleed")
     print(
-        f"\n{n} card(s) ready. Copy the pkcard/ folder onto the microSD root "
+        f"\n{n} card(s) ready ({mode}). Copy the pkcard/ folder onto the microSD root "
         f"(FAT32) so the badge sees /sdcard/pkcard/."
     )
 

@@ -83,7 +83,17 @@ static void set_status(const char *fmt, ...)
 
 static void show_pixels(int w, int h)
 {
-    if (!s_img || !s_pixels || w < 1 || h < 1) {
+    if (!s_pixels || w < 1 || h < 1) {
+        return;
+    }
+    /* Full-bleed landscape on the physical 320×240 panel (covers status bar). */
+    if (w == PK_CARD_W && h == PK_CARD_H) {
+        bsp_display_pause_lvgl(true);
+        (void)bsp_lcd_blit_rgb565(0, 0, PK_CARD_W, PK_CARD_H, s_pixels, PK_CARD_W);
+        return;
+    }
+    /* Non-native size: fall back to LVGL centered in the app root. */
+    if (!s_img) {
         return;
     }
     memset(&s_dsc, 0, sizeof(s_dsc));
@@ -94,7 +104,8 @@ static void show_pixels(int w, int h)
     s_dsc.header.stride = (uint32_t)w * 2u;
     s_dsc.data_size = (uint32_t)((size_t)w * (size_t)h * 2u);
     s_dsc.data = (const uint8_t *)s_pixels;
-    lv_obj_set_size(s_img, OS_ROOT_W, OS_ROOT_H - UI_HINT_H);
+    bsp_display_pause_lvgl(false);
+    lv_obj_set_size(s_img, OS_ROOT_W, OS_ROOT_H);
     lv_image_set_inner_align(s_img, LV_IMAGE_ALIGN_CENTER);
     lv_image_set_src(s_img, &s_dsc);
     lv_obj_set_hidden(s_img, false);
@@ -223,15 +234,38 @@ static bool load_png_file(const char *path)
         return false;
     }
 
-    /* Aspect-fit into 320×240 letterbox (black). */
+    /* Portrait → rotate 90° CCW into landscape, then crop-fill 320×240. */
+    int sw = (int)info.w, sh = (int)info.h;
+    uint16_t *src = pix;
+    uint16_t *rot = NULL;
+    if (sh > sw) {
+        rot = heap_caps_malloc((size_t)sw * (size_t)sh * sizeof(uint16_t), os_mem_bulk_caps());
+        if (!rot) {
+            heap_caps_free(pix);
+            return false;
+        }
+        /* 90° CCW: new size (sh × sw); dest(nx,ny) = src(ny, sh-1-nx). */
+        for (int ny = 0; ny < sw; ny++) {
+            for (int nx = 0; nx < sh; nx++) {
+                rot[ny * sh + nx] = pix[(sh - 1 - nx) * sw + ny];
+            }
+        }
+        heap_caps_free(pix);
+        pix = NULL;
+        src = rot;
+        sw = (int)info.h;
+        sh = (int)info.w;
+    }
+
     int dw = PK_CARD_W, dh = PK_CARD_H;
+    /* Crop-fill (cover). */
     int fw, fh;
-    if ((int64_t)info.w * dh > (int64_t)info.h * dw) {
-        fw = dw;
-        fh = (int)(((int64_t)info.h * dw) / info.w);
-    } else {
+    if ((int64_t)sw * dh > (int64_t)sh * dw) {
         fh = dh;
-        fw = (int)(((int64_t)info.w * dh) / info.h);
+        fw = (int)(((int64_t)sw * dh) / sh);
+    } else {
+        fw = dw;
+        fh = (int)(((int64_t)sh * dw) / sw);
     }
     if (fw < 1) {
         fw = 1;
@@ -239,30 +273,31 @@ static bool load_png_file(const char *path)
     if (fh < 1) {
         fh = 1;
     }
+    int ox = (fw - dw) / 2;
+    int oy = (fh - dh) / 2;
 
     if (!s_pixels) {
         s_pixels = heap_caps_malloc(PK_FRAME_BYTES, os_mem_bulk_caps());
         if (!s_pixels) {
+            heap_caps_free(rot);
             heap_caps_free(pix);
             return false;
         }
     }
-    memset(s_pixels, 0, PK_FRAME_BYTES);
-    int ox = (dw - fw) / 2;
-    int oy = (dh - fh) / 2;
-    for (int y = 0; y < fh; y++) {
-        int sy = (y * (int)info.h) / fh;
-        if (sy >= (int)info.h) {
-            sy = (int)info.h - 1;
+    for (int y = 0; y < dh; y++) {
+        int sy = ((oy + y) * sh) / fh;
+        if (sy >= sh) {
+            sy = sh - 1;
         }
-        for (int x = 0; x < fw; x++) {
-            int sx = (x * (int)info.w) / fw;
-            if (sx >= (int)info.w) {
-                sx = (int)info.w - 1;
+        for (int x = 0; x < dw; x++) {
+            int sx = ((ox + x) * sw) / fw;
+            if (sx >= sw) {
+                sx = sw - 1;
             }
-            s_pixels[(oy + y) * dw + (ox + x)] = pix[sy * (int)info.w + sx];
+            s_pixels[y * dw + x] = src[sy * sw + sx];
         }
     }
+    heap_caps_free(rot);
     heap_caps_free(pix);
     show_pixels(dw, dh);
     return true;
@@ -471,6 +506,7 @@ static bool load_fallback_list(void)
 
 static void free_all(void)
 {
+    bsp_display_pause_lvgl(false);
     heap_caps_free(s_pixels);
     s_pixels = NULL;
     heap_caps_free(s_index_buf);
@@ -499,9 +535,10 @@ static void enter(lv_obj_t *root)
     lv_obj_set_style_bg_color(root, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
 
+    /* Full-bleed cards use bsp_lcd_blit (pauses LVGL). Error chrome stays LVGL. */
     s_img = lv_image_create(root);
     lv_obj_set_pos(s_img, 0, 0);
-    lv_obj_set_size(s_img, OS_ROOT_W, OS_ROOT_H - UI_HINT_H);
+    lv_obj_set_size(s_img, OS_ROOT_W, OS_ROOT_H);
     lv_obj_set_style_bg_color(s_img, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(s_img, LV_OPA_COVER, 0);
     lv_obj_set_hidden(s_img, true);
@@ -510,8 +547,7 @@ static void enter(lv_obj_t *root)
     lv_obj_set_pos(s_status, 6, 4);
     lv_obj_set_style_bg_color(s_status, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(s_status, LV_OPA_70, 0);
-
-    s_hint = ui_hint(root, "SELECT next  L/R browse  CANCEL exit");
+    s_hint = NULL; /* no hint bar — full landscape panel */
 
     bsp_sd_info_t sd;
     bsp_sd_get_info(&sd);
