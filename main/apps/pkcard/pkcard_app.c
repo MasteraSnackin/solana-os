@@ -21,6 +21,7 @@
 #include "core/os_mem.h"
 #include "core/ui.h"
 #include "lua/lua_png.h"
+#include "pkcard_hist.h"
 
 static const char *TAG = "pkcard";
 
@@ -29,7 +30,6 @@ static const char *TAG = "pkcard";
 #define PK_CARD_W       320
 #define PK_CARD_H       240
 #define PK_FRAME_BYTES  ((size_t)PK_CARD_W * (size_t)PK_CARD_H * 2u)
-#define RECENT_N        8
 #define FALLBACK_MAX    64
 #define PATH_MAX_LEN    160
 
@@ -46,12 +46,8 @@ static uint8_t *s_index_buf;
 static size_t s_index_len;
 static pkcard_picker_t s_picker;
 static int s_mode;
-static int32_t s_recent[RECENT_N];
-static int s_recent_n;
 static int32_t s_cur = -1;
-static int32_t s_hist[RECENT_N];
-static int s_hist_n;
-static int s_hist_i;            /* index into hist for L/R */
+static pkcard_hist_t s_hist;
 static uint64_t s_rng;
 static char s_paths[FALLBACK_MAX][PATH_MAX_LEN];
 static int s_path_n;
@@ -81,31 +77,6 @@ static void set_status(const char *fmt, ...)
     if (s_status) {
         lv_label_set_text(s_status, s_msg);
     }
-}
-
-static void remember(int32_t slot)
-{
-    if (s_recent_n < RECENT_N) {
-        s_recent[s_recent_n++] = slot;
-    } else {
-        memmove(s_recent, s_recent + 1, (RECENT_N - 1) * sizeof(s_recent[0]));
-        s_recent[RECENT_N - 1] = slot;
-    }
-}
-
-static void hist_push(int32_t slot)
-{
-    if (s_hist_n > 0 && s_hist_i < s_hist_n - 1) {
-        /* branching after going back — drop forward history */
-        s_hist_n = s_hist_i + 1;
-    }
-    if (s_hist_n < RECENT_N) {
-        s_hist[s_hist_n++] = slot;
-    } else {
-        memmove(s_hist, s_hist + 1, (RECENT_N - 1) * sizeof(s_hist[0]));
-        s_hist[RECENT_N - 1] = slot;
-    }
-    s_hist_i = s_hist_n - 1;
 }
 
 static void show_pixels(int w, int h)
@@ -365,20 +336,13 @@ static void pick_next(void)
     }
     int32_t slot;
     if (s_mode == MODE_INDEX) {
-        slot = pkcard_picker_pick(&s_picker, rng_fn, &s_rng, s_recent, s_recent_n);
+        slot = pkcard_picker_pick(&s_picker, rng_fn, &s_rng, s_hist.recent, s_hist.recent_n);
     } else {
         /* Uniform among list, avoid recent. */
         slot = 0;
         for (int attempt = 0; attempt < 32; attempt++) {
             slot = (int32_t)(rng_fn(&s_rng) % (uint32_t)n);
-            bool seen = false;
-            for (int k = 0; k < s_recent_n; k++) {
-                if (s_recent[k] == slot) {
-                    seen = true;
-                    break;
-                }
-            }
-            if (!seen) {
+            if (!pkcard_hist_recent_contains(&s_hist, slot)) {
                 break;
             }
         }
@@ -387,26 +351,21 @@ static void pick_next(void)
         return;
     }
     if (show_slot(slot)) {
-        remember(slot);
-        hist_push(slot);
+        pkcard_hist_remember(&s_hist, slot);
+        pkcard_hist_push(&s_hist, slot);
     }
 }
 
 static void step_hist(int delta)
 {
-    if (s_hist_n <= 0) {
+    bool need_pick = false;
+    if (pkcard_hist_step(&s_hist, delta, &need_pick)) {
+        (void)show_slot(s_hist.hist[s_hist.hist_i]);
         return;
     }
-    int ni = s_hist_i + delta;
-    if (ni < 0 || ni >= s_hist_n) {
-        /* At end of history: RIGHT with delta>0 picks a new card. */
-        if (delta > 0 && ni >= s_hist_n) {
-            pick_next();
-        }
-        return;
+    if (need_pick) {
+        pick_next();
     }
-    s_hist_i = ni;
-    (void)show_slot(s_hist[s_hist_i]);
 }
 
 static bool load_index(void)
@@ -519,9 +478,7 @@ static void free_all(void)
     s_mode = MODE_NONE;
     s_path_n = 0;
     s_cur = -1;
-    s_recent_n = 0;
-    s_hist_n = 0;
-    s_hist_i = 0;
+    pkcard_hist_init(&s_hist);
     s_img = s_status = s_hint = NULL;
 }
 
@@ -534,9 +491,7 @@ static void enter(lv_obj_t *root)
     s_mode = MODE_NONE;
     s_path_n = 0;
     s_cur = -1;
-    s_recent_n = 0;
-    s_hist_n = 0;
-    s_hist_i = 0;
+    pkcard_hist_init(&s_hist);
     seed_rng();
 
     lv_obj_set_style_bg_color(root, lv_color_hex(0x000000), 0);
