@@ -27,6 +27,60 @@ static size_t cover_read(void *ud, uint8_t *buf, size_t n)
     return fread(buf, 1, n, cf->f);
 }
 
+/* Aspect-fit src into max box (entire image visible; letterbox if needed). */
+static void cover_fit_size(int src_w, int src_h, int max_w, int max_h,
+                           int *out_w, int *out_h)
+{
+    if (src_w < 1) {
+        src_w = 1;
+    }
+    if (src_h < 1) {
+        src_h = 1;
+    }
+    if (max_w < 1) {
+        max_w = 1;
+    }
+    if (max_h < 1) {
+        max_h = 1;
+    }
+    if (src_w <= max_w && src_h <= max_h) {
+        *out_w = src_w;
+        *out_h = src_h;
+        return;
+    }
+    /* scale = min(max_w/src_w, max_h/src_h) without floats */
+    if ((int64_t)src_w * max_h > (int64_t)src_h * max_w) {
+        *out_w = max_w;
+        *out_h = (int)(((int64_t)src_h * max_w) / src_w);
+    } else {
+        *out_h = max_h;
+        *out_w = (int)(((int64_t)src_w * max_h) / src_h);
+    }
+    if (*out_w < 1) {
+        *out_w = 1;
+    }
+    if (*out_h < 1) {
+        *out_h = 1;
+    }
+    if (*out_w > max_w) {
+        *out_w = max_w;
+    }
+    if (*out_h > max_h) {
+        *out_h = max_h;
+    }
+}
+
+static void cover_apply_box(emu_cover_t *c)
+{
+    if (!c || !c->img) {
+        return;
+    }
+    int bw = c->box_w > 0 ? c->box_w : EMU_COVER_MAX_W;
+    int bh = c->box_h > 0 ? c->box_h : EMU_COVER_MAX_H;
+    lv_obj_set_pos(c->img, c->box_x, c->box_y);
+    lv_obj_set_size(c->img, bw, bh);
+}
+
 void emu_cover_init(emu_cover_t *c)
 {
     if (!c) {
@@ -48,6 +102,7 @@ void emu_cover_clear(emu_cover_t *c)
     c->pixels = NULL;
     c->path[0] = 0;
     c->w = c->h = 0;
+    c->box_x = c->box_y = c->box_w = c->box_h = 0;
     memset(&c->dsc, 0, sizeof(c->dsc));
 }
 
@@ -60,6 +115,16 @@ void emu_cover_attach(emu_cover_t *c, lv_obj_t *parent, int x, int y, int w, int
         lv_obj_delete(c->img);
         c->img = NULL;
     }
+    if (w < 8) {
+        w = EMU_COVER_MAX_W;
+    }
+    if (h < 8) {
+        h = EMU_COVER_MAX_H;
+    }
+    c->box_x = x;
+    c->box_y = y;
+    c->box_w = w;
+    c->box_h = h;
     c->img = lv_image_create(parent);
     lv_obj_set_pos(c->img, x, y);
     lv_obj_set_size(c->img, w, h);
@@ -67,6 +132,7 @@ void emu_cover_attach(emu_cover_t *c, lv_obj_t *parent, int x, int y, int w, int
     lv_obj_set_style_bg_opa(c->img, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(c->img, 4, 0);
     lv_obj_set_style_clip_corner(c->img, true, 0);
+    lv_image_set_inner_align(c->img, LV_IMAGE_ALIGN_CENTER);
     lv_obj_add_flag(c->img, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -81,6 +147,7 @@ void emu_cover_hide(emu_cover_t *c)
     c->w = c->h = 0;
     memset(&c->dsc, 0, sizeof(c->dsc));
     if (c->img) {
+        cover_apply_box(c);
         lv_obj_add_flag(c->img, LV_OBJ_FLAG_HIDDEN);
     }
 }
@@ -95,6 +162,7 @@ bool emu_cover_show(emu_cover_t *c, const char *png_path)
         return false;
     }
     if (!strcmp(c->path, png_path) && c->pixels) {
+        cover_apply_box(c);
         lv_obj_remove_flag(c->img, LV_OBJ_FLAG_HIDDEN);
         return true;
     }
@@ -149,46 +217,38 @@ bool emu_cover_show(emu_cover_t *c, const char *png_path)
         return false;
     }
 
-    /* Nearest-neighbour shrink into the widget box when the art is larger. */
-    int max_w = (int)lv_obj_get_width(c->img);
-    int max_h = (int)lv_obj_get_height(c->img);
-    if (max_w < 8) {
-        max_w = EMU_COVER_MAX_W;
-    }
-    if (max_h < 8) {
-        max_h = EMU_COVER_MAX_H;
-    }
-    int dw = info.w, dh = info.h;
-    if (dw > max_w || dh > max_h) {
-        int scale = (dw * max_h > dh * max_w) ? (dw + max_w - 1) / max_w
-                                              : (dh + max_h - 1) / max_h;
-        if (scale < 1) {
-            scale = 1;
-        }
-        int nw = info.w / scale;
-        int nh = info.h / scale;
-        if (nw < 1) {
-            nw = 1;
-        }
-        if (nh < 1) {
-            nh = 1;
-        }
-        uint16_t *scaled = heap_caps_malloc((size_t)nw * (size_t)nh * sizeof(uint16_t),
+    /* Remembered attach slot — never grow past it or fall back to 120 when
+     * the ROM picker only reserved ~110 px on the right of a 320-wide screen. */
+    int max_w = c->box_w > 0 ? c->box_w : EMU_COVER_MAX_W;
+    int max_h = c->box_h > 0 ? c->box_h : EMU_COVER_MAX_H;
+
+    int dw = 0, dh = 0;
+    cover_fit_size((int)info.w, (int)info.h, max_w, max_h, &dw, &dh);
+
+    if (dw != (int)info.w || dh != (int)info.h) {
+        uint16_t *scaled = heap_caps_malloc((size_t)dw * (size_t)dh * sizeof(uint16_t),
                                             os_mem_bulk_caps());
         if (!scaled) {
             heap_caps_free(pix);
             emu_cover_hide(c);
             return false;
         }
-        for (int y = 0; y < nh; y++) {
-            for (int x = 0; x < nw; x++) {
-                scaled[y * nw + x] = pix[(y * scale) * info.w + (x * scale)];
+        /* Nearest-neighbour sample into the fitted size (full image, no crop). */
+        for (int y = 0; y < dh; y++) {
+            int sy = (y * (int)info.h) / dh;
+            if (sy >= (int)info.h) {
+                sy = (int)info.h - 1;
+            }
+            for (int x = 0; x < dw; x++) {
+                int sx = (x * (int)info.w) / dw;
+                if (sx >= (int)info.w) {
+                    sx = (int)info.w - 1;
+                }
+                scaled[y * dw + x] = pix[sy * (int)info.w + sx];
             }
         }
         heap_caps_free(pix);
         pix = scaled;
-        dw = nw;
-        dh = nh;
     }
 
     heap_caps_free(c->pixels);
@@ -206,9 +266,12 @@ bool emu_cover_show(emu_cover_t *c, const char *png_path)
     c->dsc.data_size = (uint32_t)((size_t)dw * (size_t)dh * 2u);
     c->dsc.data = (const uint8_t *)c->pixels;
 
+    /* Keep the widget at the attach box; center the fitted bitmap inside. */
+    cover_apply_box(c);
+    lv_image_set_inner_align(c->img, LV_IMAGE_ALIGN_CENTER);
     lv_image_set_src(c->img, &c->dsc);
-    lv_obj_set_size(c->img, dw, dh);
     lv_obj_remove_flag(c->img, LV_OBJ_FLAG_HIDDEN);
-    ESP_LOGI(TAG, "cover %s %dx%d", png_path, dw, dh);
+    ESP_LOGI(TAG, "cover %s %dx%d -> %dx%d in %dx%d", png_path,
+             (int)info.w, (int)info.h, dw, dh, max_w, max_h);
     return true;
 }
