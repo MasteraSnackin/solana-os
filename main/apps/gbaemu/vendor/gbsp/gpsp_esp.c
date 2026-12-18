@@ -39,6 +39,8 @@ u32 netplay_client_id = 0;
 
 /* Button state set by the host */
 static uint16_t gpsp_buttons = 0;
+/* True when gpsp_init() allocated gba_screen_pixels (not host-owned). */
+static bool s_fb_owned_by_gpsp;
 
 void gpsp_set_buttons(uint16_t buttons)
 {
@@ -148,6 +150,7 @@ bool gpsp_init(void)
     init_gamepak_buffer();
     init_sound();
 
+    s_fb_owned_by_gpsp = false;
     if (!gba_screen_pixels) {
 #ifdef ESP_PLATFORM
         /* Cache-line aligned for PPA DMA access */
@@ -159,6 +162,7 @@ bool gpsp_init(void)
 #else
         gba_screen_pixels = (uint16_t *)malloc(GBA_SCREEN_BUFFER_SIZE);
 #endif
+        s_fb_owned_by_gpsp = (gba_screen_pixels != NULL);
     }
 
     if (!gba_screen_pixels) {
@@ -259,9 +263,11 @@ void gpsp_reset(void)
 
 void gpsp_deinit(void)
 {
+    /* Drop 1 MiB gamepak slabs so SNES/NES can reclaim PSRAM after GBA. */
     memory_term();
-    if (gba_screen_pixels) {
+    if (s_fb_owned_by_gpsp && gba_screen_pixels) {
         free(gba_screen_pixels);
         gba_screen_pixels = NULL;
     }
+    s_fb_owned_by_gpsp = false;
 }

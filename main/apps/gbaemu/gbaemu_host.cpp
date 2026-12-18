@@ -90,7 +90,12 @@ extern "C" bool gba_core_boot(const char *rom_path, const char *sav_path)
 
     if (!s_inited) {
         if (!gpsp_init()) {
+            /* init_gamepak_buffer may have taken PSRAM before a later step failed. */
             os_toast("GBA init failed");
+            gpsp_deinit();
+            heap_caps_free(s_fb);
+            s_fb = NULL;
+            gpsp_set_framebuffer(NULL);
             return false;
         }
         s_inited = true;
@@ -99,6 +104,7 @@ extern "C" bool gba_core_boot(const char *rom_path, const char *sav_path)
     log_heap("before ROM load");
     if (gpsp_load_rom(rom_path) != 0) {
         os_toast("Can't load that ROM");
+        gba_core_halt();
         return false;
     }
 
@@ -110,6 +116,7 @@ extern "C" bool gba_core_boot(const char *rom_path, const char *sav_path)
     }
     if (!s_save_snap) {
         os_toast("Out of memory for save");
+        gba_core_halt();
         return false;
     }
 
@@ -131,6 +138,20 @@ extern "C" void gba_core_halt(void)
         gba_core_save(s_sav, false);
     }
     s_booted = false;
+    /* gpSP's init_gamepak_buffer() keeps every free 1 MiB PSRAM slab for the
+     * cart. Without releasing them, SNES MemoryInit (~6 MiB) fails after any
+     * GBA session (Memory/APU init failed). */
+    if (s_inited) {
+        gpsp_deinit();
+        s_inited = false;
+    }
+    heap_caps_free(s_save_snap);
+    s_save_snap = NULL;
+    heap_caps_free(s_fb);
+    s_fb = NULL;
+    gpsp_set_framebuffer(NULL);
+    s_title[0] = 0;
+    s_sav[0] = 0;
 }
 
 extern "C" int gba_core_frame(uint32_t buttons, const uint16_t **fb)
