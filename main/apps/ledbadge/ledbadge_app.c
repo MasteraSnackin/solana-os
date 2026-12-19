@@ -11,7 +11,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_timer.h"
+#include "mbedtls/base64.h"
 #include "nvs.h"
 #include "bsp.h"
 #include "core/os.h"
@@ -101,8 +103,6 @@ static int s_scroll;                    // column offset for name scroll mode
 static uint32_t s_rand;
 
 static lv_obj_t *s_root, *s_preview[BOARD_RGB_COUNT], *s_hint, *s_marquee;
-static lv_obj_t *s_fs_img;
-static lv_image_dsc_t s_fs_dsc;
 static uint16_t *s_fs_px;
 static ui_list_t *s_list;
 static ui_kb_t *s_kb;
@@ -110,6 +110,8 @@ static esp_timer_handle_t s_timer;
 static bool s_ui_live;                  // preview widgets exist
 static bool s_name_fs;                  // name covers the 320×240 panel
 static int s_fs_tick0;                  // LCD marquee starts at the left edge
+static int s_fs_painted_px = -1;        // last marquee offset drawn
+static int s_fs_painted_scroll = -1;
 
 static uint32_t lerp_rgb(uint32_t a, uint32_t b, int t, int n)
 {
@@ -336,11 +338,39 @@ static bool name_fs_wanted(void)
     return s_mode == MODE_NAME && s_name[0] && !s_kb;
 }
 
+/* shot dumps the name buffer. LVGL is paused, so the usual capture would
+ * redraw the settings root over the blit. */
+static bool name_direct_shot(void)
+{
+    if (!s_name_fs || !s_fs_px) {
+        return false;
+    }
+    esp_log_level_set("*", ESP_LOG_NONE);
+    printf("\nSHOT-BEGIN %d %d\n", LEDBADGE_LCD_W, LEDBADGE_LCD_H);
+    static uint16_t row[LEDBADGE_LCD_W];
+    static unsigned char b64[LEDBADGE_LCD_W * 2 * 4 / 3 + 8];
+    for (int y = 0; y < LEDBADGE_LCD_H; y++) {
+        memcpy(row, s_fs_px + y * LEDBADGE_LCD_W, LEDBADGE_LCD_W * sizeof(uint16_t));
+        size_t n = 0;
+        mbedtls_base64_encode(b64, sizeof(b64), &n, (const unsigned char *)row, sizeof(row));
+        b64[n] = 0;
+        printf("SHOT %d %d %d %s\n", 0, y, LEDBADGE_LCD_W, b64);
+    }
+    printf("SHOT-END\n");
+    fflush(stdout);
+    esp_log_level_set("*", ESP_LOG_INFO);
+    return true;
+}
+
 static void name_fs_hide(void)
 {
+    bool was_live = s_name_fs;
     s_name_fs = false;
-    if (s_fs_img) {
-        lv_obj_set_hidden(s_fs_img, true);
+    s_fs_painted_px = -1;
+    s_fs_painted_scroll = -1;
+    if (was_live) {
+        os_set_direct_shot(NULL);
+        bsp_display_pause_lvgl(false);
     }
 }
 
@@ -353,36 +383,17 @@ static bool name_fs_ensure(void)
             return false;
         }
     }
-    if (!s_fs_img) {
-        /* layer_top sits above the status bar, so the name owns the panel. */
-        s_fs_img = lv_image_create(lv_layer_top());
-        lv_obj_set_pos(s_fs_img, 0, 0);
-        lv_obj_set_size(s_fs_img, LEDBADGE_LCD_W, LEDBADGE_LCD_H);
-        lv_obj_set_style_bg_color(s_fs_img, lv_color_black(), 0);
-        lv_obj_set_style_bg_opa(s_fs_img, LV_OPA_COVER, 0);
-        lv_obj_set_clickable(s_fs_img, false);
-        memset(&s_fs_dsc, 0, sizeof(s_fs_dsc));
-        s_fs_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-        s_fs_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-        s_fs_dsc.header.w = LEDBADGE_LCD_W;
-        s_fs_dsc.header.h = LEDBADGE_LCD_H;
-        s_fs_dsc.header.stride = LEDBADGE_LCD_W * 2u;
-        s_fs_dsc.data_size = (uint32_t)((size_t)LEDBADGE_LCD_W * LEDBADGE_LCD_H * 2u);
-        s_fs_dsc.data = (const uint8_t *)s_fs_px;
-        lv_image_set_src(s_fs_img, &s_fs_dsc);
-    }
     return true;
 }
 
 static void name_fs_paint(void)
 {
-    if (!s_fs_px || !s_fs_img) {
+    if (!s_fs_px || !s_name_fs) {
         return;
     }
     /* Scroll: tall marquee across the full panel. Full display: static fit. */
     bool scroll = s_name_disp == NAME_DISP_SCROLL;
     ledbadge_name_layout_t lay;
-    ledbadge_name_layout(s_name, scroll, &lay);
     int scroll_px = 0;
     if (scroll) {
         int dt = s_tick - s_fs_tick0;
@@ -391,11 +402,14 @@ static void name_fs_paint(void)
         }
         scroll_px = dt * 4;
     }
-    ledbadge_name_raster(s_fs_px, s_name, palette[s_color], scroll, scroll_px, &lay);
-    lv_image_set_src(s_fs_img, &s_fs_dsc);
-    lv_obj_invalidate(s_fs_img);
-    lv_obj_move_foreground(s_fs_img);
-    lv_obj_set_hidden(s_fs_img, false);
+    if (s_fs_painted_scroll != (int)scroll || s_fs_painted_px != scroll_px) {
+        ledbadge_name_layout(s_name, scroll, &lay);
+        ledbadge_name_raster(s_fs_px, s_name, palette[s_color], scroll, scroll_px, &lay);
+        s_fs_painted_scroll = (int)scroll;
+        s_fs_painted_px = scroll_px;
+    }
+    /* Status lv_refr_now() still paints while LVGL is paused. Re-blit. */
+    (void)bsp_lcd_blit_rgb565(0, 0, LEDBADGE_LCD_W, LEDBADGE_LCD_H, s_fs_px, LEDBADGE_LCD_W);
 }
 
 static void name_fs_show(void)
@@ -406,16 +420,16 @@ static void name_fs_show(void)
     }
     s_name_fs = true;
     s_fs_tick0 = s_tick;
+    s_fs_painted_px = -1;
+    s_fs_painted_scroll = -1;
+    bsp_display_pause_lvgl(true);
+    os_set_direct_shot(name_direct_shot);
     name_fs_paint();
 }
 
 static void name_fs_free(void)
 {
     name_fs_hide();
-    if (s_fs_img) {
-        lv_obj_delete(s_fs_img);
-        s_fs_img = NULL;
-    }
     heap_caps_free(s_fs_px);
     s_fs_px = NULL;
 }
@@ -685,7 +699,6 @@ static void enter(lv_obj_t *root)
     s_kb = NULL;
     s_ui_live = true;
     s_name_fs = false;
-    s_fs_img = NULL;
     s_fs_px = NULL;
     s_rand = 0xC0FFEEu ^ (uint32_t)s_tick;
     load_settings();

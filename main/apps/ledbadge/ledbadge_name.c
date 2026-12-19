@@ -342,11 +342,8 @@ void ledbadge_name_raster(uint16_t *fb, const char *name, uint32_t rgb,
     if (!fb) {
         return;
     }
-    uint16_t bg = 0x0000;
     uint16_t ink = rgb565(rgb ? rgb : 0xFFFFFF);
-    for (int i = 0; i < LEDBADGE_LCD_W * LEDBADGE_LCD_H; i++) {
-        fb[i] = bg;
-    }
+    memset(fb, 0, (size_t)LEDBADGE_LCD_W * LEDBADGE_LCD_H * sizeof(uint16_t));
     if (!name || !name[0] || !lay || lay->scale < 1) {
         return;
     }
