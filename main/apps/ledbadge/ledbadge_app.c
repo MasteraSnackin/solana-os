@@ -2,8 +2,9 @@
 // Pick a pattern, brightness and colour on device; optionally set a name that
 // shows on the LCD and LEDs. Name text has two layouts: Scroll (LCD marquee
 // and LED column sweep) or Full display (fitted LCD name and the message
-// fitted across the 8 LEDs). Name mode covers the 320×240 panel, status bar
-// included. SELECT returns to the settings list. An esp_timer
+// fitted across the 8 LEDs). Size scales those full-screen glyphs. Name mode
+// covers the 320×240 panel, status bar included. SELECT returns to the
+// settings list. An esp_timer
 // keeps the strip animating after you leave the app (turn Pattern to Off to
 // stop). Brightness is capped at OS_LED_MAX.
 
@@ -40,7 +41,7 @@ enum {
     MODE_COUNT
 };
 
-enum { ROW_PATTERN, ROW_BRIGHT, ROW_COLOR, ROW_SPEED, ROW_DISPLAY, ROW_NAME, ROW_COUNT };
+enum { ROW_PATTERN, ROW_BRIGHT, ROW_COLOR, ROW_SPEED, ROW_DISPLAY, ROW_SIZE, ROW_NAME, ROW_COUNT };
 
 enum { SPEED_SLOW, SPEED_NORMAL, SPEED_FAST, SPEED_COUNT };
 
@@ -57,6 +58,10 @@ static const int speed_div[SPEED_COUNT] = { 3, 2, 1 };
 
 static const char *const name_disp_names[NAME_DISP_COUNT] = {
     "Scroll", "Full display",
+};
+
+static const char *const name_size_names[LEDBADGE_NAME_SIZE_COUNT] = {
+    "Small", "Medium", "Large", "Full",
 };
 
 static const uint32_t palette[] = {
@@ -97,6 +102,7 @@ static int s_bright = OS_LED_MAX;       // 1..OS_LED_MAX
 static int s_color;                     // palette index
 static int s_speed = SPEED_NORMAL;
 static int s_name_disp = NAME_DISP_SCROLL;
+static int s_name_size = LEDBADGE_NAME_SIZE_FULL;
 static char s_name[LEDBADGE_NAME_MAX] = "SOLANA";
 static int s_tick;
 static int s_scroll;                    // column offset for name scroll mode
@@ -112,6 +118,7 @@ static bool s_name_fs;                  // name covers the 320×240 panel
 static int s_fs_tick0;                  // LCD marquee starts at the left edge
 static int s_fs_painted_px = -1;        // last marquee offset drawn
 static int s_fs_painted_scroll = -1;
+static int s_fs_painted_size = -1;
 
 static uint32_t lerp_rgb(uint32_t a, uint32_t b, int t, int n)
 {
@@ -368,6 +375,7 @@ static void name_fs_hide(void)
     s_name_fs = false;
     s_fs_painted_px = -1;
     s_fs_painted_scroll = -1;
+    s_fs_painted_size = -1;
     if (was_live) {
         os_set_direct_shot(NULL);
         bsp_display_pause_lvgl(false);
@@ -402,11 +410,13 @@ static void name_fs_paint(void)
         }
         scroll_px = dt * 4;
     }
-    if (s_fs_painted_scroll != (int)scroll || s_fs_painted_px != scroll_px) {
-        ledbadge_name_layout(s_name, scroll, &lay);
+    if (s_fs_painted_scroll != (int)scroll || s_fs_painted_px != scroll_px ||
+            s_fs_painted_size != s_name_size) {
+        ledbadge_name_layout(s_name, scroll, s_name_size, &lay);
         ledbadge_name_raster(s_fs_px, s_name, palette[s_color], scroll, scroll_px, &lay);
         s_fs_painted_scroll = (int)scroll;
         s_fs_painted_px = scroll_px;
+        s_fs_painted_size = s_name_size;
     }
     /* Status lv_refr_now() still paints while LVGL is paused. Re-blit. */
     (void)bsp_lcd_blit_rgb565(0, 0, LEDBADGE_LCD_W, LEDBADGE_LCD_H, s_fs_px, LEDBADGE_LCD_W);
@@ -422,6 +432,7 @@ static void name_fs_show(void)
     s_fs_tick0 = s_tick;
     s_fs_painted_px = -1;
     s_fs_painted_scroll = -1;
+    s_fs_painted_size = -1;
     bsp_display_pause_lvgl(true);
     os_set_direct_shot(name_direct_shot);
     name_fs_paint();
@@ -561,6 +572,7 @@ static void save_settings(void)
     nvs_set_i32(h, "color", s_color);
     nvs_set_i32(h, "speed", s_speed);
     nvs_set_i32(h, "namedisp", s_name_disp);
+    nvs_set_i32(h, "namesize", s_name_size);
     nvs_set_str(h, "name", s_name);
     nvs_commit(h);
     nvs_close(h);
@@ -587,6 +599,9 @@ static void load_settings(void)
     }
     if (nvs_get_i32(h, "namedisp", &v) == ESP_OK && v >= 0 && v < NAME_DISP_COUNT) {
         s_name_disp = (int)v;
+    }
+    if (nvs_get_i32(h, "namesize", &v) == ESP_OK && v >= 0 && v < LEDBADGE_NAME_SIZE_COUNT) {
+        s_name_size = (int)v;
     }
     size_t n = sizeof(s_name);
     nvs_get_str(h, "name", s_name, &n);
@@ -632,6 +647,12 @@ static void row(int i, ui_row_t *r, void *ctx)
         strlcpy(r->sub, "Name: scroll/marquee or full strip", sizeof(r->sub));
         strlcpy(r->right, name_disp_names[s_name_disp], sizeof(r->right));
         r->right_color = s_name_disp == NAME_DISP_FULL ? COL_GREEN : COL_TEXT;
+        break;
+    case ROW_SIZE:
+        strlcpy(r->title, "Size", sizeof(r->title));
+        strlcpy(r->sub, "Full-screen name: Small to Full", sizeof(r->sub));
+        strlcpy(r->right, name_size_names[s_name_size], sizeof(r->right));
+        r->right_color = COL_TEXT;
         break;
     case ROW_NAME:
         strlcpy(r->title, "Name", sizeof(r->title));
@@ -854,6 +875,12 @@ static bool on_key(os_key_t k, bool repeat)
             ui_list_refresh(s_list);
             save_settings();
             return true;
+        case ROW_SIZE:
+            s_name_size = (s_name_size + dir + LEDBADGE_NAME_SIZE_COUNT) % LEDBADGE_NAME_SIZE_COUNT;
+            preview_sync();
+            ui_list_refresh(s_list);
+            save_settings();
+            return true;
         default:
             break;
         }
@@ -888,6 +915,12 @@ static bool on_key(os_key_t k, bool repeat)
         s_name_disp = (s_name_disp + 1) % NAME_DISP_COUNT;
         s_scroll = 0;
         apply_frame();
+        preview_sync();
+        ui_list_refresh(s_list);
+        save_settings();
+        break;
+    case ROW_SIZE:
+        s_name_size = (s_name_size + 1) % LEDBADGE_NAME_SIZE_COUNT;
         preview_sync();
         ui_list_refresh(s_list);
         save_settings();

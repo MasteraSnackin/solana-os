@@ -206,7 +206,54 @@ static void apply_fit(ledbadge_name_layout_t *out)
     }
 }
 
-void ledbadge_name_layout(const char *name, bool scroll, ledbadge_name_layout_t *out)
+static void recenter_name(ledbadge_name_layout_t *out, bool scroll)
+{
+    if (scroll) {
+        int h = GLYPH_H * out->scale;
+        out->origin_x = 0;
+        out->origin_y = (LEDBADGE_LCD_H - h) / 2;
+        if (out->origin_y < 0) {
+            out->origin_y = 0;
+        }
+        return;
+    }
+    int block_h = (out->lines * GLYPH_H + (out->lines - 1) * LINE_GAP) * out->scale;
+    int longest_px = out->longest_cols * out->scale;
+    out->origin_x = (LEDBADGE_LCD_W - longest_px) / 2;
+    out->origin_y = (LEDBADGE_LCD_H - block_h) / 2;
+    if (out->origin_x < 0) {
+        out->origin_x = 0;
+    }
+    if (out->origin_y < 0) {
+        out->origin_y = 0;
+    }
+}
+
+static void apply_name_size(ledbadge_name_layout_t *out, bool scroll, int size)
+{
+    static const int pct[LEDBADGE_NAME_SIZE_COUNT] = { 35, 55, 75, 100 };
+    if (!out || out->scale < 1) {
+        return;
+    }
+    if (size < 0 || size >= LEDBADGE_NAME_SIZE_COUNT) {
+        size = LEDBADGE_NAME_SIZE_FULL;
+    }
+    int scale = (out->scale * pct[size] + 50) / 100;
+    if (scale < 1) {
+        scale = 1;
+    }
+    // Keep Small readable when the fitted maximum is already modest.
+    if (scale < 4 && out->scale >= 4) {
+        scale = 4;
+    }
+    if (scale > out->scale) {
+        scale = out->scale;
+    }
+    out->scale = scale;
+    recenter_name(out, scroll);
+}
+
+void ledbadge_name_layout(const char *name, bool scroll, int size, ledbadge_name_layout_t *out)
 {
     memset(out, 0, sizeof(*out));
     if (!name || !name[0]) {
@@ -230,9 +277,7 @@ void ledbadge_name_layout(const char *name, bool scroll, ledbadge_name_layout_t 
         if (out->scale < 1) {
             out->scale = 1;
         }
-        int h = GLYPH_H * out->scale;
-        out->origin_x = 0;
-        out->origin_y = (LEDBADGE_LCD_H - h) / 2;
+        apply_name_size(out, true, size);
         return;
     }
 
@@ -287,6 +332,7 @@ void ledbadge_name_layout(const char *name, bool scroll, ledbadge_name_layout_t 
         }
     }
     *out = best;
+    apply_name_size(out, false, size);
 }
 
 static void fill_rect(uint16_t *fb, int x, int y, int w, int h, uint16_t c)

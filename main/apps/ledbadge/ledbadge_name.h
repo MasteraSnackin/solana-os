@@ -25,10 +25,20 @@ const uint8_t *ledbadge_glyph_cols(char c, int *n);
 // Font columns of a string: 5 per glyph + 1 gap, no trailing gap.
 int ledbadge_text_cols(const char *s);
 
+enum {
+    LEDBADGE_NAME_SIZE_SMALL = 0,
+    LEDBADGE_NAME_SIZE_MEDIUM,
+    LEDBADGE_NAME_SIZE_LARGE,
+    LEDBADGE_NAME_SIZE_FULL,
+    LEDBADGE_NAME_SIZE_COUNT
+};
+
 // Full display: wrap so the longest line can scale as large as possible on
 // 320×240. Scroll: one tall line; the LCD marquee uses scroll_px.
+// size is Small/Medium/Large/Full; Full keeps the previous maximum glyphs.
 // scale is 0 when name is empty.
-void ledbadge_name_layout(const char *name, bool scroll, ledbadge_name_layout_t *out);
+void ledbadge_name_layout(const char *name, bool scroll, int size,
+                          ledbadge_name_layout_t *out);
 
 // Paint a 320×240 RGB565 frame. scroll_px is the marquee offset in LCD pixels
 // (ignored when scroll is false). rgb is 0xRRGGBB.

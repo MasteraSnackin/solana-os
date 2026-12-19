@@ -62,16 +62,16 @@ int main(void)
     uint16_t *fb = calloc((size_t)LEDBADGE_LCD_W * LEDBADGE_LCD_H, sizeof(uint16_t));
     expect(fb != NULL, "framebuffer");
 
-    ledbadge_name_layout("", false, &lay);
+    ledbadge_name_layout("", false, LEDBADGE_NAME_SIZE_FULL, &lay);
     expect(lay.scale == 0, "empty name has no scale");
 
-    ledbadge_name_layout("A", false, &lay);
+    ledbadge_name_layout("A", false, LEDBADGE_NAME_SIZE_FULL, &lay);
     expect(lay.lines == 1, "single letter is one line");
     expect(lay.scale >= 30, "single letter scales to near panel height");
     expect(lay.longest_cols * lay.scale <= LEDBADGE_LCD_W, "A fits width");
     expect(7 * lay.scale <= LEDBADGE_LCD_H, "A fits height");
 
-    ledbadge_name_layout("SOLANA", false, &lay);
+    ledbadge_name_layout("SOLANA", false, LEDBADGE_NAME_SIZE_FULL, &lay);
     expect(lay.lines == 1, "single word stays one line");
     expect(lay.scale >= 8, "SOLANA full display is larger than the old 32px preview");
     expect(lay.longest_cols * lay.scale <= LEDBADGE_LCD_W, "SOLANA longest line fits width");
@@ -81,10 +81,10 @@ int main(void)
         expect(block_h <= LEDBADGE_LCD_H, "SOLANA block fits height");
     }
 
-    ledbadge_name_layout("DAVE", false, &lay);
+    ledbadge_name_layout("DAVE", false, LEDBADGE_NAME_SIZE_FULL, &lay);
     expect(lay.lines == 1, "DAVE is not split mid-word");
 
-    ledbadge_name_layout("DAVE SMITH", false, &lay);
+    ledbadge_name_layout("DAVE SMITH", false, LEDBADGE_NAME_SIZE_FULL, &lay);
     expect(lay.lines >= 1, "two-word name lays out");
     expect(lay.longest_cols * lay.scale <= LEDBADGE_LCD_W, "longest line of DAVE SMITH fits");
     for (int i = 0; i < lay.lines; i++) {
@@ -92,11 +92,11 @@ int main(void)
         expect(lay.line[i][0] != 0, "wrapped line non-empty");
     }
 
-    ledbadge_name_layout("ABCDEFGHIJKLMNOPQRSTUVWX", false, &lay);
+    ledbadge_name_layout("ABCDEFGHIJKLMNOPQRSTUVWX", false, LEDBADGE_NAME_SIZE_FULL, &lay);
     expect(lay.longest_cols * lay.scale <= LEDBADGE_LCD_W, "24-char name longest line fits");
     expect(lay.scale >= 4, "long unspaced name wraps so glyphs stay readable");
 
-    ledbadge_name_layout("SOLANA", true, &lay);
+    ledbadge_name_layout("SOLANA", true, LEDBADGE_NAME_SIZE_FULL, &lay);
     expect(lay.lines == 1, "scroll layout stays one line");
     expect(lay.scale >= 20, "scroll name stays tall on the LCD");
     ledbadge_name_raster(fb, "SOLANA", 0x9945FFu, true, 0, &lay);
@@ -117,7 +117,7 @@ int main(void)
     }
 
     /* Full display stays a static fitted name. */
-    ledbadge_name_layout("SOLANA", false, &lay);
+    ledbadge_name_layout("SOLANA", false, LEDBADGE_NAME_SIZE_FULL, &lay);
     expect(lay.longest_cols * lay.scale <= LEDBADGE_LCD_W, "LCD SOLANA fits the panel width");
     ledbadge_name_raster(fb, "SOLANA", 0x9945FFu, false, 0, &lay);
     {
@@ -128,7 +128,7 @@ int main(void)
         expect((x1 - x0) >= 240, "fitted SOLANA is a full-width readable name");
     }
 
-    ledbadge_name_layout("SOLANA", false, &lay);
+    ledbadge_name_layout("SOLANA", false, LEDBADGE_NAME_SIZE_FULL, &lay);
     ledbadge_name_raster(fb, "SOLANA", 0x9945FFu, false, 0, &lay);
     expect(ink_count(fb) > 2000, "full display paints a large name");
     int x0, y0, x1, y1;
@@ -137,9 +137,49 @@ int main(void)
     expect((x1 - x0) >= 240, "SOLANA ink spans most of the LCD width");
     expect((y1 - y0) > 28, "SOLANA ink is taller than the old 28px preview");
 
-    ledbadge_name_layout("HI", true, &lay);
+    ledbadge_name_layout("HI", true, LEDBADGE_NAME_SIZE_FULL, &lay);
     ledbadge_name_raster(fb, "HI", 0x14F195u, true, 0, &lay);
     expect(ink_count(fb) > 500, "scroll paints glyphs");
+
+
+    /* Size steps shrink both layouts; Full keeps the previous maximum. */
+    {
+        ledbadge_name_layout_t full, small, medium;
+        ledbadge_name_layout("SOLANA", true, LEDBADGE_NAME_SIZE_FULL, &full);
+        ledbadge_name_layout("SOLANA", true, LEDBADGE_NAME_SIZE_SMALL, &small);
+        ledbadge_name_layout("SOLANA", true, LEDBADGE_NAME_SIZE_MEDIUM, &medium);
+        expect(small.scale < medium.scale && medium.scale < full.scale,
+               "scroll size steps increase toward Full");
+        expect(small.scale >= 4, "small scroll name stays readable");
+        ledbadge_name_raster(fb, "SOLANA", 0x9945FFu, true, 0, &small);
+        {
+            int x0, y0, x1, y1;
+            bbox(fb, &x0, &y0, &x1, &y1);
+            expect(ink_count(fb) > 400, "small scroll still paints glyphs");
+            expect((y1 - y0) < 180, "small scroll glyphs are shorter than Full");
+            expect(y0 > 8 && y1 < LEDBADGE_LCD_H - 8, "small scroll name stays centered on the panel");
+        }
+        {
+            uint16_t *later = calloc((size_t)LEDBADGE_LCD_W * LEDBADGE_LCD_H, sizeof(uint16_t));
+            expect(later != NULL, "small scroll second frame");
+            ledbadge_name_raster(later, "SOLANA", 0x9945FFu, true, 40, &small);
+            expect(memcmp(fb, later, (size_t)LEDBADGE_LCD_W * LEDBADGE_LCD_H * sizeof(uint16_t)) != 0,
+                   "small scroll offset still moves the LCD name");
+            free(later);
+        }
+        ledbadge_name_layout("SOLANA", false, LEDBADGE_NAME_SIZE_FULL, &full);
+        ledbadge_name_layout("SOLANA", false, LEDBADGE_NAME_SIZE_SMALL, &small);
+        expect(small.scale < full.scale, "full display Small is smaller than Full");
+        expect(small.longest_cols * small.scale <= LEDBADGE_LCD_W, "small full display still fits width");
+        ledbadge_name_raster(fb, "SOLANA", 0x9945FFu, false, 0, &small);
+        {
+            int x0, y0, x1, y1;
+            bbox(fb, &x0, &y0, &x1, &y1);
+            expect(x0 >= 4 && x1 <= LEDBADGE_LCD_W - 5, "small fitted SOLANA stays on the panel");
+            expect(y0 >= 4 && y1 <= LEDBADGE_LCD_H - 5, "small fitted SOLANA stays inside the height");
+            expect((y1 - y0) < 7 * full.scale, "small fitted SOLANA is shorter than Full");
+        }
+    }
 
     free(fb);
     if (fails) {
