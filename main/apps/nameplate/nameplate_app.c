@@ -1,8 +1,9 @@
 // Nameplate: show a badge wearer's name and title on the ILI9341 with a
 // Contact QR that opens the live personal contact page. Name and title are
-// editable on device and stored in NVS. Font size is cycleable (compact /
-// normal / huge). The 8× WS2812 strip mirrors the name as a scrolling
-// 5×7 column marquee while the app is open.
+// editable on device and stored in NVS. Size cycles Small / Medium / Large /
+// Full. The name uses the panel width so it stays readable beside the QR.
+// The 8× WS2812 strip mirrors the name as a scrolling 5×7 column marquee
+// while the app is open.
 
 #include <stdio.h>
 #include <string.h>
@@ -14,12 +15,9 @@
 #include "core/os.h"
 #include "core/theme_battle.h"
 #include "core/ui.h"
+#include "nameplate_layout.h"
 
 #define CONTENT_H       (OS_ROOT_H - UI_HINT_H)
-#define QR_BOX          148
-#define QR_SIZE         132
-#define COL_X           (10 + QR_BOX + 10)
-#define COL_W           (OS_ROOT_W - COL_X - 8)
 
 #define NVS_NS          "nameplate"
 #define NP_NAME_MAX     32
@@ -34,15 +32,8 @@
 
 enum { FIELD_NAME, FIELD_TITLE, FIELD_COUNT };
 
-enum {
-    FONT_COMPACT = 0,   /* name 20 / title 14 — more room for long strings */
-    FONT_NORMAL,        /* name 32 / title 20 — default */
-    FONT_HUGE,          /* name 32 full-bleed; QR hidden */
-    FONT_COUNT
-};
-
-static const char *const font_mode_names[FONT_COUNT] = {
-    "Compact", "Normal", "Huge",
+static const char *const size_names[NP_SIZE_COUNT] = {
+    "Small", "Medium", "Large", "Full",
 };
 
 static lv_obj_t *s_root, *s_view, *s_hint;
@@ -51,7 +42,7 @@ static ui_kb_t *s_kb;
 static char s_name[NP_NAME_MAX];
 static char s_title[TITLE_MAX];
 static int s_field;
-static int s_font_mode = FONT_NORMAL;
+static int s_size = NP_SIZE_MEDIUM;
 static bool s_light;
 
 /* ---- LED strip name mirror (5×7 column font, same idea as LED Badge) ---- */
@@ -219,7 +210,7 @@ static void load_settings(void)
 {
     strlcpy(s_name, DEFAULT_NAME, sizeof(s_name));
     strlcpy(s_title, DEFAULT_TITLE, sizeof(s_title));
-    s_font_mode = FONT_NORMAL;
+    s_size = NP_SIZE_MEDIUM;
 
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) != ESP_OK) {
@@ -233,9 +224,9 @@ static void load_settings(void)
     if (nvs_get_str(h, "title", s_title, &n) != ESP_OK || !s_title[0]) {
         strlcpy(s_title, DEFAULT_TITLE, sizeof(s_title));
     }
-    int32_t fm = FONT_NORMAL;
-    if (nvs_get_i32(h, "font", &fm) == ESP_OK && fm >= 0 && fm < FONT_COUNT) {
-        s_font_mode = (int)fm;
+    int32_t fm = NP_SIZE_MEDIUM;
+    if (nvs_get_i32(h, "font", &fm) == ESP_OK && fm >= 0 && fm < NP_SIZE_COUNT) {
+        s_size = (int)fm;
     }
     nvs_close(h);
 }
@@ -248,7 +239,7 @@ static void save_settings(void)
     }
     nvs_set_str(h, "name", s_name);
     nvs_set_str(h, "title", s_title);
-    nvs_set_i32(h, "font", s_font_mode);
+    nvs_set_i32(h, "font", s_size);
     nvs_commit(h);
     nvs_close(h);
 }
@@ -265,25 +256,28 @@ static void update_field_hint(void)
     }
     if (s_hint) {
         lv_label_set_text_fmt(s_hint,
-                              "U/D field  SEL edit  L/R font (%s)  CANCEL exit",
-                              font_mode_names[s_font_mode]);
+                              "U/D field  SEL edit  L/R size (%s)  CANCEL exit",
+                              size_names[s_size]);
     }
     if (s_font_lbl) {
-        lv_label_set_text_fmt(s_font_lbl, "Font: %s", font_mode_names[s_font_mode]);
+        lv_label_set_text_fmt(s_font_lbl, "Size: %s", size_names[s_size]);
     }
+}
+
+static const lv_font_t *name_font_for_size(void)
+{
+    return s_size == NP_SIZE_SMALL ? &sol_font_20 : &sol_font_32;
+}
+
+static const lv_font_t *title_font_for_size(void)
+{
+    return s_size == NP_SIZE_SMALL ? &sol_font_14 : &sol_font_20;
 }
 
 static void refresh_text(void)
 {
-    const lv_font_t *name_font = &sol_font_32;
-    const lv_font_t *title_font = &sol_font_20;
-    if (s_font_mode == FONT_COMPACT) {
-        name_font = &sol_font_20;
-        title_font = &sol_font_14;
-    } else if (s_font_mode == FONT_HUGE) {
-        name_font = &sol_font_32;
-        title_font = &sol_font_20;
-    }
+    const lv_font_t *name_font = name_font_for_size();
+    const lv_font_t *title_font = title_font_for_size();
 
     if (s_name_lbl) {
         lv_obj_set_style_text_font(s_name_lbl, name_font, 0);
@@ -316,18 +310,37 @@ static void build(void)
     bool light = ui_light();
     lv_color_t fg = light ? lv_color_black() : lv_color_white();
     lv_color_t bg = light ? lv_color_white() : lv_color_black();
-    bool huge = (s_font_mode == FONT_HUGE);
 
-    int text_x = huge ? 12 : COL_X;
-    int text_w = huge ? (OS_ROOT_W - 24) : COL_W;
-    int name_y = huge ? 36 : 36;
-    int title_y = huge ? 96 : 84;
+    const char *name = s_name[0] ? s_name : "(name)";
+    const char *title = s_title[0] ? s_title : "(title)";
+    lv_point_t name_sz, title_sz;
+    lv_text_get_size(&name_sz, name, name_font_for_size(), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_text_get_size(&title_sz, title, title_font_for_size(), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
 
-    if (!huge) {
+    nameplate_layout_t lay;
+    nameplate_layout(s_size, name_sz.x, name_sz.y, title_sz.y, &lay);
+
+    s_name_lbl = label_at(s_view, name_font_for_size(), COL_TEXT, "",
+                          lay.name_x, lay.name_y, lay.name_w);
+    lv_obj_set_style_text_align(s_name_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_height(s_name_lbl, lay.name_h);
+    if (lay.name_scale != 256) {
+        lv_obj_set_style_transform_pivot_x(s_name_lbl, lay.name_w / 2, 0);
+        lv_obj_set_style_transform_pivot_y(s_name_lbl, 0, 0);
+        lv_obj_set_style_transform_scale(s_name_lbl, lay.name_scale, 0);
+    }
+
+    s_title_lbl = label_at(s_view, title_font_for_size(), COL_AQUA, "",
+                           lay.title_x, lay.title_y, lay.title_w);
+    lv_obj_set_style_text_align(s_title_lbl, LV_TEXT_ALIGN_CENTER, 0);
+
+    ui_gradient_bar(s_view, 16, lay.title_y + lay.title_h + 2, NP_VIEW_W - 32, 3);
+
+    if (lay.show_qr) {
         lv_obj_t *box = lv_obj_create(s_view);
         lv_obj_remove_style_all(box);
-        lv_obj_set_size(box, QR_BOX, QR_BOX);
-        lv_obj_set_pos(box, 8, 10);
+        lv_obj_set_size(box, lay.qr_box, lay.qr_box);
+        lv_obj_set_pos(box, lay.qr_x, lay.qr_y);
         lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(box, bg, 0);
         lv_obj_set_style_radius(box, 8, 0);
@@ -338,7 +351,7 @@ static void build(void)
         lv_obj_set_scrollable(box, false);
 
         lv_obj_t *qr = lv_qrcode_create(box);
-        lv_qrcode_set_size(qr, QR_SIZE);
+        lv_qrcode_set_size(qr, lay.qr_size);
         lv_qrcode_set_dark_color(qr, fg);
         lv_qrcode_set_light_color(qr, bg);
         if (lv_qrcode_update(qr, CONTACT_PAGE_URL, strlen(CONTACT_PAGE_URL)) != LV_RESULT_OK) {
@@ -351,26 +364,15 @@ static void build(void)
         }
 
         lv_obj_t *cap = label_at(s_view, &sol_mono_12, COL_DIM, "Scan for Contact",
-                                 4, 10 + QR_BOX + 4, QR_BOX + 8);
+                                 lay.cap_x, lay.cap_y, lay.cap_w);
         lv_obj_set_style_text_align(cap, LV_TEXT_ALIGN_CENTER, 0);
     }
 
-    label_at(s_view, &sol_mono_12, COL_DIM, "NAMEPLATE", text_x, huge ? 10 : 12, text_w);
-    s_name_lbl = label_at(s_view, &sol_font_32, COL_TEXT, "", text_x, name_y, text_w);
-    if (huge) {
-        lv_obj_set_style_text_align(s_name_lbl, LV_TEXT_ALIGN_CENTER, 0);
-    }
-    s_title_lbl = label_at(s_view, &sol_font_20, COL_AQUA, "", text_x, title_y, text_w);
-    if (huge) {
-        lv_obj_set_style_text_align(s_title_lbl, LV_TEXT_ALIGN_CENTER, 0);
-    }
-
-    int bar_y = huge ? 130 : 118;
-    ui_gradient_bar(s_view, text_x, bar_y, text_w, 3);
-
-    label_at(s_view, &sol_mono_12, COL_DIM, "EDIT (NVS)", text_x, bar_y + 12, text_w);
-    s_field_hint = label_at(s_view, &sol_mono_12, COL_TEXT, "", text_x, bar_y + 30, text_w);
-    s_font_lbl = label_at(s_view, &sol_mono_12, COL_DIM, "", text_x, bar_y + 48, text_w);
+    label_at(s_view, &sol_mono_12, COL_DIM, "EDIT (NVS)", lay.edit_x, lay.edit_y, lay.edit_w);
+    s_field_hint = label_at(s_view, &sol_mono_12, COL_TEXT, "",
+                            lay.edit_x, lay.edit_y + 18, lay.edit_w);
+    s_font_lbl = label_at(s_view, &sol_mono_12, COL_DIM, "",
+                          lay.edit_x, lay.edit_y + 36, lay.edit_w);
 
     refresh_text();
     s_light = light;
@@ -383,12 +385,12 @@ static void open_kb(void)
     s_kb = ui_kb_create(s_root, prompt, max);
 }
 
-static void cycle_font(int dir)
+static void cycle_size(int dir)
 {
-    s_font_mode = (s_font_mode + dir + FONT_COUNT) % FONT_COUNT;
+    s_size = (s_size + dir + NP_SIZE_COUNT) % NP_SIZE_COUNT;
     save_settings();
     build();
-    os_toast("%s", font_mode_names[s_font_mode]);
+    os_toast("%s", size_names[s_size]);
 }
 
 static void on_enter(lv_obj_t *root)
@@ -442,7 +444,7 @@ static bool on_key(os_key_t k, bool repeat)
             ui_kb_delete(s_kb);
             s_kb = NULL;
             save_settings();
-            refresh_text();
+            build();
             return true;
         }
         case UI_KB_CANCEL:
@@ -461,11 +463,11 @@ static bool on_key(os_key_t k, bool repeat)
         return true;
     }
     if (k == OS_KEY_LEFT && !repeat) {
-        cycle_font(-1);
+        cycle_size(-1);
         return true;
     }
     if (k == OS_KEY_RIGHT && !repeat) {
-        cycle_font(+1);
+        cycle_size(+1);
         return true;
     }
     if (k == OS_KEY_SELECT && !repeat) {
