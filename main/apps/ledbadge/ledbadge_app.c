@@ -2,17 +2,22 @@
 // Pick a pattern, brightness and colour on device; optionally set a name that
 // shows on the LCD and LEDs. Name text has two layouts: Scroll (LCD marquee +
 // LED column sweep) or Full display (static LCD name + entire message fitted
-// across the 8 LEDs). An esp_timer keeps the strip animating after you leave
-// the app (turn Pattern to Off to stop). Brightness is capped at OS_LED_MAX.
+// across the 8 LEDs). Name mode paints the name across the full 320×240 panel
+// (status bar covered); SELECT returns to the settings list. An esp_timer
+// keeps the strip animating after you leave the app (turn Pattern to Off to
+// stop). Brightness is capped at OS_LED_MAX.
 
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "nvs.h"
 #include "bsp.h"
 #include "core/os.h"
+#include "core/os_mem.h"
 #include "core/ui.h"
+#include "ledbadge_name.h"
 
 #define NVS_NS          "ledbadge"
 #define LEDBADGE_NAME_MAX 24  /* avoid clash with POSIX NAME_MAX */
@@ -96,10 +101,14 @@ static int s_scroll;                    // column offset for name scroll mode
 static uint32_t s_rand;
 
 static lv_obj_t *s_root, *s_preview[BOARD_RGB_COUNT], *s_hint, *s_marquee;
+static lv_obj_t *s_fs_img;
+static lv_image_dsc_t s_fs_dsc;
+static uint16_t *s_fs_px;
 static ui_list_t *s_list;
 static ui_kb_t *s_kb;
 static esp_timer_handle_t s_timer;
 static bool s_ui_live;                  // preview widgets exist
+static bool s_name_fs;                  // name covers the 320×240 panel
 
 static uint32_t lerp_rgb(uint32_t a, uint32_t b, int t, int n)
 {
@@ -321,9 +330,97 @@ static void apply_frame(void)
     bsp_rgb_show();
 }
 
+static bool name_fs_wanted(void)
+{
+    return s_mode == MODE_NAME && s_name[0] && !s_kb;
+}
+
+static void name_fs_hide(void)
+{
+    s_name_fs = false;
+    if (s_fs_img) {
+        lv_obj_set_hidden(s_fs_img, true);
+    }
+}
+
+static bool name_fs_ensure(void)
+{
+    if (!s_fs_px) {
+        s_fs_px = heap_caps_malloc((size_t)LEDBADGE_LCD_W * LEDBADGE_LCD_H * 2u,
+                                   os_mem_bulk_caps());
+        if (!s_fs_px) {
+            return false;
+        }
+    }
+    if (!s_fs_img) {
+        s_fs_img = lv_image_create(lv_screen_active());
+        lv_obj_set_pos(s_fs_img, 0, 0);
+        lv_obj_set_size(s_fs_img, LEDBADGE_LCD_W, LEDBADGE_LCD_H);
+        lv_obj_set_clickable(s_fs_img, false);
+        memset(&s_fs_dsc, 0, sizeof(s_fs_dsc));
+        s_fs_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        s_fs_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        s_fs_dsc.header.w = LEDBADGE_LCD_W;
+        s_fs_dsc.header.h = LEDBADGE_LCD_H;
+        s_fs_dsc.header.stride = LEDBADGE_LCD_W * 2u;
+        s_fs_dsc.data_size = (uint32_t)((size_t)LEDBADGE_LCD_W * LEDBADGE_LCD_H * 2u);
+        s_fs_dsc.data = (const uint8_t *)s_fs_px;
+        lv_image_set_src(s_fs_img, &s_fs_dsc);
+    }
+    return true;
+}
+
+static void name_fs_paint(void)
+{
+    if (!s_fs_px || !s_fs_img) {
+        return;
+    }
+    bool scroll = s_name_disp == NAME_DISP_SCROLL;
+    ledbadge_name_layout_t lay;
+    ledbadge_name_layout(s_name, scroll, &lay);
+    int scroll_px = 0;
+    if (scroll) {
+        scroll_px = s_tick * 4;
+    }
+    ledbadge_name_raster(s_fs_px, s_name, palette[s_color], scroll, scroll_px, &lay);
+    lv_image_set_src(s_fs_img, &s_fs_dsc);
+    lv_obj_invalidate(s_fs_img);
+    lv_obj_move_foreground(s_fs_img);
+    lv_obj_set_hidden(s_fs_img, false);
+}
+
+static void name_fs_show(void)
+{
+    if (!name_fs_wanted() || !name_fs_ensure()) {
+        name_fs_hide();
+        return;
+    }
+    s_name_fs = true;
+    name_fs_paint();
+}
+
+static void name_fs_free(void)
+{
+    name_fs_hide();
+    if (s_fs_img) {
+        lv_obj_delete(s_fs_img);
+        s_fs_img = NULL;
+    }
+    heap_caps_free(s_fs_px);
+    s_fs_px = NULL;
+}
+
 static void preview_sync(void)
 {
     if (!s_ui_live) {
+        return;
+    }
+    if (s_name_fs) {
+        if (name_fs_wanted()) {
+            name_fs_paint();
+        } else {
+            name_fs_hide();
+        }
         return;
     }
     bool name_ui = s_mode == MODE_NAME && s_name[0];
@@ -533,6 +630,8 @@ static void hint_for_row(void)
                           LV_SYMBOL_LEFT LV_SYMBOL_RIGHT " brightness  CANCEL exit");
     } else if (i == ROW_NAME) {
         lv_label_set_text(s_hint, LV_SYMBOL_UP LV_SYMBOL_DOWN " pick  SELECT type name  CANCEL exit");
+    } else if (i == ROW_PATTERN && s_mode == MODE_NAME && s_name[0]) {
+        lv_label_set_text(s_hint, LV_SYMBOL_LEFT LV_SYMBOL_RIGHT " pattern  SELECT full-screen name  CANCEL exit");
     } else {
         lv_label_set_text(s_hint, LV_SYMBOL_UP LV_SYMBOL_DOWN " pick  SELECT change  CANCEL exit");
     }
@@ -566,6 +665,7 @@ static void build_preview(lv_obj_t *root)
 
 static void open_name_kb(void)
 {
+    name_fs_hide();
     s_kb = ui_kb_create(s_root, "Badge name (A-Z, 0-9)", LEDBADGE_NAME_MAX - 1);
 }
 
@@ -574,6 +674,9 @@ static void enter(lv_obj_t *root)
     s_root = root;
     s_kb = NULL;
     s_ui_live = true;
+    s_name_fs = false;
+    s_fs_img = NULL;
+    s_fs_px = NULL;
     s_rand = 0xC0FFEEu ^ (uint32_t)s_tick;
     load_settings();
     build_preview(root);
@@ -583,11 +686,15 @@ static void enter(lv_obj_t *root)
     hint_for_row();
     timer_ensure();
     preview_sync();
+    if (name_fs_wanted()) {
+        name_fs_show();
+    }
 }
 
 static void on_leave(void)
 {
     s_ui_live = false;
+    name_fs_free();
     s_root = NULL;
     s_list = NULL;
     s_hint = NULL;
@@ -615,7 +722,13 @@ static void cycle_mode(int dir)
     timer_ensure();
     preview_sync();
     ui_list_refresh(s_list);
+    hint_for_row();
     save_settings();
+    if (s_mode == MODE_NAME && s_name[0]) {
+        name_fs_show();
+    } else {
+        name_fs_hide();
+    }
 }
 
 static void set_bright(int next)
@@ -632,6 +745,19 @@ static void set_bright(int next)
 
 static bool on_key(os_key_t k, bool repeat)
 {
+    if (s_name_fs && !s_kb) {
+        if (k == OS_KEY_SELECT && !repeat) {
+            name_fs_hide();
+            hint_for_row();
+            preview_sync();
+            return true;
+        }
+        if (k == OS_KEY_BACK) {
+            return false;
+        }
+        return true;
+    }
+
     if (s_kb) {
         switch (ui_kb_key(s_kb, k, repeat)) {
         case UI_KB_DONE:
@@ -649,11 +775,17 @@ static bool on_key(os_key_t k, bool repeat)
             ui_list_refresh(s_list);
             save_settings();
             hint_for_row();
+            if (name_fs_wanted()) {
+                name_fs_show();
+            }
             return true;
         case UI_KB_CANCEL:
             ui_kb_delete(s_kb);
             s_kb = NULL;
             hint_for_row();
+            if (name_fs_wanted()) {
+                name_fs_show();
+            }
             return true;
         default:
             return true;
@@ -708,7 +840,11 @@ static bool on_key(os_key_t k, bool repeat)
     }
     switch (i) {
     case ROW_PATTERN:
-        cycle_mode(1);
+        if (s_mode == MODE_NAME && s_name[0]) {
+            name_fs_show();
+        } else {
+            cycle_mode(1);
+        }
         break;
     case ROW_BRIGHT:
         set_bright(s_bright >= OS_LED_MAX ? 1 : s_bright + 1);

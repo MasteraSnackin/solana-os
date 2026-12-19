@@ -101,7 +101,7 @@ set(SOLANA_OS_SRCS
     apps/wifispeed/wifispeed_app.c
     apps/paint/paint_app.c
     apps/badge/badge_app.c
-    apps/ledbadge/ledbadge_app.c
+    apps/ledbadge/ledbadge_app.c apps/ledbadge/ledbadge_name.c
     apps/social_battery/social_battery_app.c
     apps/tgclient/tgclient_app.c
     apps/guide/guide_app.c apps/xdex/xdex_app.c apps/trade/trade_app.c apps/quests/quests_app.c
