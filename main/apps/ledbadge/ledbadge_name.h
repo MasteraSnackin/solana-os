@@ -26,8 +26,7 @@ const uint8_t *ledbadge_glyph_cols(char c, int *n);
 int ledbadge_text_cols(const char *s);
 
 // Full display: wrap so the longest line can scale as large as possible on
-// 320×240. Scroll: one line sized for a marquee (LED strip). LCD name view
-// uses the full-display layout so the whole name stays on the panel.
+// 320×240. Scroll: one tall line; the LCD marquee uses scroll_px.
 // scale is 0 when name is empty.
 void ledbadge_name_layout(const char *name, bool scroll, ledbadge_name_layout_t *out);
 

@@ -1,9 +1,9 @@
 // LED Badge: wearable patterns on the BP26's 8x WS2812B strip (GPIO27).
 // Pick a pattern, brightness and colour on device; optionally set a name that
-// shows on the LCD and LEDs. Name text has two layouts: Scroll (LED column
-// sweep) or Full display (entire message fitted across the 8 LEDs). The LCD
-// paints the fitted name on the full 320×240 panel (status bar covered) so
-// the whole word stays readable. SELECT returns to the settings list. An esp_timer
+// shows on the LCD and LEDs. Name text has two layouts: Scroll (LCD marquee
+// and LED column sweep) or Full display (fitted LCD name and the message
+// fitted across the 8 LEDs). Name mode covers the 320×240 panel, status bar
+// included. SELECT returns to the settings list. An esp_timer
 // keeps the strip animating after you leave the app (turn Pattern to Off to
 // stop). Brightness is capped at OS_LED_MAX.
 
@@ -109,6 +109,7 @@ static ui_kb_t *s_kb;
 static esp_timer_handle_t s_timer;
 static bool s_ui_live;                  // preview widgets exist
 static bool s_name_fs;                  // name covers the 320×240 panel
+static int s_fs_tick0;                  // LCD marquee starts at the left edge
 
 static uint32_t lerp_rgb(uint32_t a, uint32_t b, int t, int n)
 {
@@ -378,12 +379,19 @@ static void name_fs_paint(void)
     if (!s_fs_px || !s_fs_img) {
         return;
     }
-    /* LCD always fits the whole name on the 320×240 panel. Height-scaled
-     * scroll made SOLANA ~1155 px wide, so a still frame was one clipped
-     * letter. Display=Scroll still marquees the LED strip. */
+    /* Scroll: tall marquee across the full panel. Full display: static fit. */
+    bool scroll = s_name_disp == NAME_DISP_SCROLL;
     ledbadge_name_layout_t lay;
-    ledbadge_name_layout(s_name, false, &lay);
-    ledbadge_name_raster(s_fs_px, s_name, palette[s_color], false, 0, &lay);
+    ledbadge_name_layout(s_name, scroll, &lay);
+    int scroll_px = 0;
+    if (scroll) {
+        int dt = s_tick - s_fs_tick0;
+        if (dt < 0) {
+            dt = 0;
+        }
+        scroll_px = dt * 4;
+    }
+    ledbadge_name_raster(s_fs_px, s_name, palette[s_color], scroll, scroll_px, &lay);
     lv_image_set_src(s_fs_img, &s_fs_dsc);
     lv_obj_invalidate(s_fs_img);
     lv_obj_move_foreground(s_fs_img);
@@ -397,6 +405,7 @@ static void name_fs_show(void)
         return;
     }
     s_name_fs = true;
+    s_fs_tick0 = s_tick;
     name_fs_paint();
 }
 

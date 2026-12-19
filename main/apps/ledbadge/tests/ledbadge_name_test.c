@@ -97,10 +97,26 @@ int main(void)
     expect(lay.scale >= 4, "long unspaced name wraps so glyphs stay readable");
 
     ledbadge_name_layout("SOLANA", true, &lay);
-    expect(lay.lines == 1, "scroll layout stays one line for the LED strip");
-    expect(lay.scale >= 20, "scroll layout stays tall for the strip");
+    expect(lay.lines == 1, "scroll layout stays one line");
+    expect(lay.scale >= 20, "scroll name stays tall on the LCD");
+    ledbadge_name_raster(fb, "SOLANA", 0x9945FFu, true, 0, &lay);
+    {
+        int x0, y0, x1, y1;
+        bbox(fb, &x0, &y0, &x1, &y1);
+        expect(ink_count(fb) > 2000, "scroll frame paints large glyphs");
+        expect(y0 <= 8 && (y1 - y0) >= 180, "scroll glyphs fill the panel height");
+        expect(x0 <= 8, "scroll starts with the name on the left of the panel");
+    }
+    {
+        uint16_t *later = calloc((size_t)LEDBADGE_LCD_W * LEDBADGE_LCD_H, sizeof(uint16_t));
+        expect(later != NULL, "second scroll frame");
+        ledbadge_name_raster(later, "SOLANA", 0x9945FFu, true, 40, &lay);
+        expect(memcmp(fb, later, (size_t)LEDBADGE_LCD_W * LEDBADGE_LCD_H * sizeof(uint16_t)) != 0,
+               "scroll offset moves the LCD name");
+        free(later);
+    }
 
-    /* LCD name view paints the fitted layout so the whole word stays on panel. */
+    /* Full display stays a static fitted name. */
     ledbadge_name_layout("SOLANA", false, &lay);
     expect(lay.longest_cols * lay.scale <= LEDBADGE_LCD_W, "LCD SOLANA fits the panel width");
     ledbadge_name_raster(fb, "SOLANA", 0x9945FFu, false, 0, &lay);
