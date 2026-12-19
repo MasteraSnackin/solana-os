@@ -15,6 +15,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "mbedtls/base64.h"
 
 #include "bsp.h"
 #include "card_picker.h"
@@ -54,6 +55,8 @@ static uint64_t s_rng;
 static EXT_RAM_BSS_ATTR char s_paths[FALLBACK_MAX][PATH_MAX_LEN];
 static int s_path_n;
 static char s_msg[64];
+static bool s_card_live;                /* panel owned by the RGB565 blit */
+static esp_timer_handle_t s_hold;       /* re-blit: status_update calls lv_refr_now while paused */
 
 static uint32_t rng_fn(void *ctx)
 {
@@ -81,29 +84,106 @@ static void set_status(const char *fmt, ...)
     }
 }
 
+static bool blit_card(void)
+{
+    if (!s_pixels) {
+        return false;
+    }
+    esp_err_t err = bsp_lcd_blit_rgb565(0, 0, PK_CARD_W, PK_CARD_H, s_pixels, PK_CARD_W);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "blit failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+/* shot dumps the card buffer. LVGL is paused, so the usual capture would
+ * redraw the black app root over the blit. */
+static bool pk_direct_shot(void)
+{
+    if (!s_card_live || !s_pixels) {
+        return false;
+    }
+    esp_log_level_set("*", ESP_LOG_NONE);
+    printf("\nSHOT-BEGIN %d %d\n", PK_CARD_W, PK_CARD_H);
+    static uint16_t row[PK_CARD_W];
+    static unsigned char b64[PK_CARD_W * 2 * 4 / 3 + 8];
+    for (int y = 0; y < PK_CARD_H; y++) {
+        memcpy(row, s_pixels + y * PK_CARD_W, PK_CARD_W * sizeof(uint16_t));
+        size_t n = 0;
+        mbedtls_base64_encode(b64, sizeof(b64), &n, (const unsigned char *)row, sizeof(row));
+        b64[n] = 0;
+        printf("SHOT %d %d %d %s\n", 0, y, PK_CARD_W, b64);
+    }
+    printf("SHOT-END\n");
+    fflush(stdout);
+    esp_log_level_set("*", ESP_LOG_INFO);
+    return true;
+}
+
+static void hold_stop(void)
+{
+    s_card_live = false;
+    os_set_direct_shot(NULL);
+    if (s_hold) {
+        esp_timer_stop(s_hold);
+    }
+}
+
+static void hold_cb(void *arg)
+{
+    (void)arg;
+    if (s_card_live && s_pixels) {
+        (void)blit_card();
+    }
+}
+
+static void hold_start(void)
+{
+    s_card_live = true;
+    os_set_direct_shot(pk_direct_shot);
+    if (!s_hold) {
+        const esp_timer_create_args_t args = { .callback = hold_cb, .name = "pkcard" };
+        if (esp_timer_create(&args, &s_hold) != ESP_OK) {
+            s_hold = NULL;
+            return;
+        }
+    }
+    esp_timer_stop(s_hold);
+    /* OS status_update() forces lv_refr_now() every second while LVGL is
+     * paused, which paints the black root over a one-shot blit. */
+    esp_timer_start_periodic(s_hold, 40 * 1000);
+}
+
 /* Full-bleed blit pauses LVGL; restore chrome so errors stay readable. */
 static void show_error_chrome(void)
 {
+    hold_stop();
     bsp_display_pause_lvgl(false);
     if (s_img) {
         lv_obj_set_hidden(s_img, true);
     }
 }
 
-static void show_pixels(int w, int h)
+static bool show_pixels(int w, int h)
 {
     if (!s_pixels || w < 1 || h < 1) {
-        return;
+        return false;
     }
     /* Full-bleed landscape on the physical 320×240 panel (covers status bar). */
     if (w == PK_CARD_W && h == PK_CARD_H) {
         bsp_display_pause_lvgl(true);
-        (void)bsp_lcd_blit_rgb565(0, 0, PK_CARD_W, PK_CARD_H, s_pixels, PK_CARD_W);
-        return;
+        if (!blit_card()) {
+            show_error_chrome();
+            set_status("blit failed");
+            return false;
+        }
+        hold_start();
+        return true;
     }
     /* Non-native size: fall back to LVGL centered in the app root. */
     if (!s_img) {
-        return;
+        return false;
     }
     memset(&s_dsc, 0, sizeof(s_dsc));
     s_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -113,11 +193,13 @@ static void show_pixels(int w, int h)
     s_dsc.header.stride = (uint32_t)w * 2u;
     s_dsc.data_size = (uint32_t)((size_t)w * (size_t)h * 2u);
     s_dsc.data = (const uint8_t *)s_pixels;
+    hold_stop();
     bsp_display_pause_lvgl(false);
     lv_obj_set_size(s_img, OS_ROOT_W, OS_ROOT_H);
     lv_image_set_inner_align(s_img, LV_IMAGE_ALIGN_CENTER);
     lv_image_set_src(s_img, &s_dsc);
     lv_obj_set_hidden(s_img, false);
+    return true;
 }
 
 static bool load_rgb565_file(const char *path)
@@ -190,8 +272,7 @@ static bool load_rgb565_file(const char *path)
     if (got != need) {
         return false;
     }
-    show_pixels(w, h);
-    return true;
+    return show_pixels(w, h);
 }
 
 typedef struct {
@@ -308,8 +389,7 @@ static bool load_png_file(const char *path)
     }
     heap_caps_free(rot);
     heap_caps_free(pix);
-    show_pixels(dw, dh);
-    return true;
+    return show_pixels(dw, dh);
 }
 
 static bool path_is_png(const char *path)
@@ -517,6 +597,13 @@ static bool load_fallback_list(void)
 
 static void free_all(void)
 {
+    hold_stop();
+    if (s_hold) {
+        esp_timer_delete(s_hold);
+        s_hold = NULL;
+    }
+    /* Drain a hold-timer blit that already started before the flag dropped. */
+    bsp_display_frame_wait();
     bsp_display_pause_lvgl(false);
     heap_caps_free(s_pixels);
     s_pixels = NULL;

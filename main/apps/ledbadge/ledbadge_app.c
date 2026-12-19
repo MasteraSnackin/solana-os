@@ -1,9 +1,9 @@
 // LED Badge: wearable patterns on the BP26's 8x WS2812B strip (GPIO27).
 // Pick a pattern, brightness and colour on device; optionally set a name that
-// shows on the LCD and LEDs. Name text has two layouts: Scroll (LCD marquee +
-// LED column sweep) or Full display (static LCD name + entire message fitted
-// across the 8 LEDs). Name mode paints the name across the full 320×240 panel
-// (status bar covered); SELECT returns to the settings list. An esp_timer
+// shows on the LCD and LEDs. Name text has two layouts: Scroll (LED column
+// sweep) or Full display (entire message fitted across the 8 LEDs). The LCD
+// paints the fitted name on the full 320×240 panel (status bar covered) so
+// the whole word stays readable. SELECT returns to the settings list. An esp_timer
 // keeps the strip animating after you leave the app (turn Pattern to Off to
 // stop). Brightness is capped at OS_LED_MAX.
 
@@ -353,9 +353,12 @@ static bool name_fs_ensure(void)
         }
     }
     if (!s_fs_img) {
-        s_fs_img = lv_image_create(lv_screen_active());
+        /* layer_top sits above the status bar, so the name owns the panel. */
+        s_fs_img = lv_image_create(lv_layer_top());
         lv_obj_set_pos(s_fs_img, 0, 0);
         lv_obj_set_size(s_fs_img, LEDBADGE_LCD_W, LEDBADGE_LCD_H);
+        lv_obj_set_style_bg_color(s_fs_img, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(s_fs_img, LV_OPA_COVER, 0);
         lv_obj_set_clickable(s_fs_img, false);
         memset(&s_fs_dsc, 0, sizeof(s_fs_dsc));
         s_fs_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -375,14 +378,12 @@ static void name_fs_paint(void)
     if (!s_fs_px || !s_fs_img) {
         return;
     }
-    bool scroll = s_name_disp == NAME_DISP_SCROLL;
+    /* LCD always fits the whole name on the 320×240 panel. Height-scaled
+     * scroll made SOLANA ~1155 px wide, so a still frame was one clipped
+     * letter. Display=Scroll still marquees the LED strip. */
     ledbadge_name_layout_t lay;
-    ledbadge_name_layout(s_name, scroll, &lay);
-    int scroll_px = 0;
-    if (scroll) {
-        scroll_px = s_tick * 4;
-    }
-    ledbadge_name_raster(s_fs_px, s_name, palette[s_color], scroll, scroll_px, &lay);
+    ledbadge_name_layout(s_name, false, &lay);
+    ledbadge_name_raster(s_fs_px, s_name, palette[s_color], false, 0, &lay);
     lv_image_set_src(s_fs_img, &s_fs_dsc);
     lv_obj_invalidate(s_fs_img);
     lv_obj_move_foreground(s_fs_img);
