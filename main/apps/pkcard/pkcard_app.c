@@ -56,7 +56,6 @@ static EXT_RAM_BSS_ATTR char s_paths[FALLBACK_MAX][PATH_MAX_LEN];
 static int s_path_n;
 static char s_msg[64];
 static bool s_card_live;                /* panel owned by the RGB565 blit */
-static esp_timer_handle_t s_hold;       /* re-blit: status_update calls lv_refr_now while paused */
 
 static uint32_t rng_fn(void *ctx)
 {
@@ -125,34 +124,21 @@ static void hold_stop(void)
 {
     s_card_live = false;
     os_set_direct_shot(NULL);
-    if (s_hold) {
-        esp_timer_stop(s_hold);
-    }
-}
-
-static void hold_cb(void *arg)
-{
-    (void)arg;
-    if (s_card_live && s_pixels) {
-        (void)blit_card();
-    }
 }
 
 static void hold_start(void)
 {
     s_card_live = true;
     os_set_direct_shot(pk_direct_shot);
-    if (!s_hold) {
-        const esp_timer_create_args_t args = { .callback = hold_cb, .name = "pkcard" };
-        if (esp_timer_create(&args, &s_hold) != ESP_OK) {
-            s_hold = NULL;
-            return;
-        }
+}
+
+/* OS status_update() forces lv_refr_now() every second while LVGL is paused,
+ * which paints the black root over a one-shot blit. Re-blit on the OS tick. */
+static void on_tick(void)
+{
+    if (s_card_live && s_pixels) {
+        (void)blit_card();
     }
-    esp_timer_stop(s_hold);
-    /* OS status_update() forces lv_refr_now() every second while LVGL is
-     * paused, which paints the black root over a one-shot blit. */
-    esp_timer_start_periodic(s_hold, 40 * 1000);
 }
 
 /* Full-bleed blit pauses LVGL; restore chrome so errors stay readable. */
@@ -598,12 +584,6 @@ static bool load_fallback_list(void)
 static void free_all(void)
 {
     hold_stop();
-    if (s_hold) {
-        esp_timer_delete(s_hold);
-        s_hold = NULL;
-    }
-    /* Drain a hold-timer blit that already started before the flag dropped. */
-    bsp_display_frame_wait();
     bsp_display_pause_lvgl(false);
     heap_caps_free(s_pixels);
     s_pixels = NULL;
@@ -702,5 +682,5 @@ const os_app_t app_pkcard = {
     .on_enter = enter,
     .on_exit = leave,
     .on_key = on_key,
-    .on_tick = NULL,
+    .on_tick = on_tick,
 };
