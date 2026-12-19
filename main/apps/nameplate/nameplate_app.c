@@ -256,8 +256,7 @@ static void update_field_hint(void)
     }
     if (s_hint) {
         lv_label_set_text_fmt(s_hint,
-                              "U/D field  SEL edit  L/R size (%s)  CANCEL exit",
-                              size_names[s_size]);
+                              "U/D field  SEL edit  L/R size  BACK exit");
     }
     if (s_font_lbl) {
         lv_label_set_text_fmt(s_font_lbl, "Size: %s", size_names[s_size]);
@@ -289,7 +288,7 @@ static void refresh_text(void)
         lv_obj_set_style_text_font(s_title_lbl, title_font, 0);
         lv_label_set_text(s_title_lbl, s_title[0] ? s_title : "(title)");
         lv_obj_set_style_text_color(s_title_lbl,
-                                    ui_col(s_title[0] ? COL_AQUA : COL_DIM), 0);
+                                    ui_col(s_title[0] ? COL_TEXT : COL_DIM), 0);
     }
     update_field_hint();
     s_led_scroll = 0;
@@ -330,7 +329,7 @@ static void build(void)
         lv_obj_set_style_transform_scale(s_name_lbl, lay.name_scale, 0);
     }
 
-    s_title_lbl = label_at(s_view, title_font_for_size(), COL_AQUA, "",
+    s_title_lbl = label_at(s_view, title_font_for_size(), COL_TEXT, "",
                            lay.title_x, lay.title_y, lay.title_w);
     lv_obj_set_style_text_align(s_title_lbl, LV_TEXT_ALIGN_CENTER, 0);
 
