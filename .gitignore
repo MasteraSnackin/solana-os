@@ -5,3 +5,7 @@ sdkconfig.old
 shots/
 .DS_Store
 tools/cc/.toolchain/
+tools/pkcard/PUT_IMAGES_HERE/*
+!tools/pkcard/PUT_IMAGES_HERE/.gitkeep
+tools/pkcard/COPY_THESE_TO_SD_CARD/
+tools/pkcard/previews/

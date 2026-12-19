@@ -133,13 +133,38 @@ def test_convert_portrait_rotates_to_landscape():
         print("  convert_portrait_rotates_to_landscape OK")
 
 
+def test_convert_contain_and_upright():
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        tool = work / "tool"
+        tool.mkdir()
+        shutil.copy(CONVERT, tool / "convert.py")
+        img_dir = tool / "PUT_IMAGES_HERE"
+        img_dir.mkdir()
+        Image.new("RGB", (200, 300), (20, 180, 40)).save(img_dir / "tall.png")
+        for flag, label in (("--contain", "letterbox"), ("--upright", "upright")):
+            out = run([sys.executable, str(tool / "convert.py"), flag], cwd=tool)
+            print(out.stdout, end="")
+            assert label in out.stdout
+            prev = next((tool / "previews").glob("*.png"))
+            assert Image.open(prev).size == (320, 240)
+            frame = tool / "COPY_THESE_TO_SD_CARD" / "pkcard" / "c" / "00" / "00.rgb565"
+            assert frame.stat().st_size == FRAME_BYTES
+        print("  convert_contain_and_upright OK")
+
+
 def test_sample_rgb565_size():
-    if not SAMPLE_RGB.is_file():
+    sample_dir = SAMPLE_RGB.parent
+    frames = sorted(sample_dir.glob("*.rgb565")) if sample_dir.is_dir() else []
+    if not frames:
         print("  sample_rgb565 SKIP")
         return
-    sz = SAMPLE_RGB.stat().st_size
-    assert sz == FRAME_BYTES, f"sample frame {sz} != {FRAME_BYTES}"
-    print(f"  sample_rgb565 OK ({sz} bytes)")
+    for frame in frames:
+        sz = frame.stat().st_size
+        assert sz == FRAME_BYTES, f"sample frame {frame.name} {sz} != {FRAME_BYTES}"
+    print(f"  sample_rgb565 OK ({len(frames)} frames, {FRAME_BYTES} bytes)")
 
 
 def test_png_fallback_suffixes_and_decode():
@@ -205,6 +230,7 @@ def main():
     test_card_picker_c()
     test_convert_rgb565_and_index()
     test_convert_portrait_rotates_to_landscape()
+    test_convert_contain_and_upright()
     test_sample_rgb565_size()
     test_png_fallback_suffixes_and_decode()
     print("=== test_pkcard: ALL PASSED ===")

@@ -81,6 +81,15 @@ static void set_status(const char *fmt, ...)
     }
 }
 
+/* Full-bleed blit pauses LVGL; restore chrome so errors stay readable. */
+static void show_error_chrome(void)
+{
+    bsp_display_pause_lvgl(false);
+    if (s_img) {
+        lv_obj_set_hidden(s_img, true);
+    }
+}
+
 static void show_pixels(int w, int h)
 {
     if (!s_pixels || w < 1 || h < 1) {
@@ -337,6 +346,7 @@ static bool show_slot(int32_t slot)
                        (unsigned long)s_picker.count);
             return true;
         }
+        show_error_chrome();
         set_status("missing card %ld", (long)slot);
         return false;
     }
@@ -348,6 +358,7 @@ static bool show_slot(int32_t slot)
             set_status("%ld / %d  SELECT next", (long)(slot + 1), s_path_n);
             return true;
         }
+        show_error_chrome();
         set_status("load failed");
         return false;
     }
